@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.playpilot/
+*.sock
+*.pid
+screenshots/
+auth/
+.DS_Store
+*.log

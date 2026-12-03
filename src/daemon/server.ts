@@ -1,0 +1,262 @@
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  getPidPath,
+  getSocketPath,
+  getStateDir,
+  type DaemonRequest,
+  type DaemonResponse,
+} from '../protocol.js';
+import { BrowserSession } from './browser.js';
+
+const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+
+export interface DaemonOptions {
+  headed: boolean;
+  idleTimeoutMs?: number;
+  authProfile?: string;
+}
+
+export interface RunningDaemon {
+  socketPath: string;
+  shutdown: () => Promise<void>;
+}
+
+async function safeUnlink(filePath: string): Promise<void> {
+  try {
+    await fs.unlink(filePath);
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw err;
+    }
+  }
+}
+
+export async function startDaemonServer(options: DaemonOptions): Promise<RunningDaemon> {
+  const stateDir = getStateDir();
+  const socketPath = getSocketPath();
+  const pidPath = getPidPath();
+  const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+
+  await fs.mkdir(stateDir, { recursive: true, mode: 0o700 });
+  await safeUnlink(socketPath);
+
+  const session = new BrowserSession();
+  const launchOpts: { headed: boolean; authProfile?: string } = { headed: options.headed };
+  if (options.authProfile !== undefined) {
+    launchOpts.authProfile = options.authProfile;
+  }
+  await session.launch(launchOpts);
+
+  let shuttingDown = false;
+  let idleTimer: NodeJS.Timeout | null = null;
+
+  const server = net.createServer();
+
+  const shutdown = async (): Promise<void> => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+    });
+    await session.close();
+    await safeUnlink(socketPath);
+    await safeUnlink(pidPath);
+  };
+
+  const resetIdleTimer = (): void => {
+    if (idleTimer) clearTimeout(idleTimer);
+    if (idleTimeoutMs > 0) {
+      idleTimer = setTimeout(() => {
+        void shutdown().then(() => process.exit(0));
+      }, idleTimeoutMs);
+      idleTimer.unref();
+    }
+  };
+
+  const handleRequest = async (req: DaemonRequest): Promise<{ res: DaemonResponse; shouldStop: boolean }> => {
+    try {
+      switch (req.action) {
+        case 'status':
+          return { res: { id: req.id, ok: true, data: await session.status() }, shouldStop: false };
+        case 'stop':
+          return { res: { id: req.id, ok: true, data: { stopped: true } }, shouldStop: true };
+        case 'open':
+          return {
+            res: { id: req.id, ok: true, data: await session.open(req.url, req.waitUntil) },
+            shouldStop: false,
+          };
+        case 'screenshot':
+          return {
+            res: { id: req.id, ok: true, data: await session.screenshot(req.path, req.fullPage) },
+            shouldStop: false,
+          };
+        case 'console':
+          return {
+            res: { id: req.id, ok: true, data: session.getConsole(req.level, req.clear) },
+            shouldStop: false,
+          };
+        case 'network':
+          return {
+            res: { id: req.id, ok: true, data: session.getNetwork(req.failedOnly, req.clear) },
+            shouldStop: false,
+          };
+        case 'check':
+          return { res: { id: req.id, ok: true, data: await session.check() }, shouldStop: false };
+        case 'snapshot':
+          return {
+            res: { id: req.id, ok: true, data: await session.snapshot(req.interactiveOnly) },
+            shouldStop: false,
+          };
+        case 'click':
+          return {
+            res: { id: req.id, ok: true, data: await session.click(req.target) },
+            shouldStop: false,
+          };
+        case 'fill':
+          return {
+            res: { id: req.id, ok: true, data: await session.fill(req.target, req.value) },
+            shouldStop: false,
+          };
+        case 'press':
+          return {
+            res: { id: req.id, ok: true, data: await session.press(req.key) },
+            shouldStop: false,
+          };
+        case 'wait': {
+          const waitOpts: { target?: string; text?: string; ms?: number; timeoutMs?: number } = {};
+          if (req.target !== undefined) waitOpts.target = req.target;
+          if (req.text !== undefined) waitOpts.text = req.text;
+          if (req.ms !== undefined) waitOpts.ms = req.ms;
+          if (req.timeoutMs !== undefined) waitOpts.timeoutMs = req.timeoutMs;
+          return {
+            res: { id: req.id, ok: true, data: await session.wait(waitOpts) },
+            shouldStop: false,
+          };
+        }
+        case 'eval':
+          return {
+            res: { id: req.id, ok: true, data: await session.evaluate(req.expression) },
+            shouldStop: false,
+          };
+        case 'auth-save':
+          return {
+            res: { id: req.id, ok: true, data: await session.authSave(req.name) },
+            shouldStop: false,
+          };
+        case 'auth-load':
+          return {
+            res: { id: req.id, ok: true, data: await session.authLoad(req.name) },
+            shouldStop: false,
+          };
+        case 'auth-list':
+          return {
+            res: { id: req.id, ok: true, data: await session.authList() },
+            shouldStop: false,
+          };
+        case 'auth-delete':
+          return {
+            res: { id: req.id, ok: true, data: await session.authDelete(req.name) },
+            shouldStop: false,
+          };
+      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      return { res: { id: req.id, ok: false, error: message }, shouldStop: false };
+    }
+  };
+
+  server.on('connection', (socket) => {
+    let buffer = '';
+    socket.setEncoding('utf8');
+
+    socket.on('data', (chunk: string) => {
+      buffer += chunk;
+      let newlineIdx = buffer.indexOf('\n');
+      while (newlineIdx !== -1) {
+        const line = buffer.slice(0, newlineIdx).trim();
+        buffer = buffer.slice(newlineIdx + 1);
+        if (line.length > 0) {
+          resetIdleTimer();
+          void (async () => {
+            let parsed: DaemonRequest;
+            try {
+              parsed = JSON.parse(line) as DaemonRequest;
+            } catch {
+              const errRes: DaemonResponse = { id: 'unknown', ok: false, error: '無效的 JSON 請求' };
+              socket.end(`${JSON.stringify(errRes)}\n`);
+              return;
+            }
+            const { res, shouldStop } = await handleRequest(parsed);
+            socket.end(`${JSON.stringify(res)}\n`, () => {
+              if (shouldStop) {
+                void shutdown().then(() => process.exit(0));
+              }
+            });
+          })();
+        }
+        newlineIdx = buffer.indexOf('\n');
+      }
+    });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(socketPath, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+
+  await fs.chmod(socketPath, 0o600);
+  await fs.writeFile(pidPath, `${process.pid}\n`, { mode: 0o600 });
+  resetIdleTimer();
+
+  return { socketPath, shutdown };
+}
+
+function parseCliArgs(argv: string[]): DaemonOptions {
+  const headed = argv.includes('--headed');
+  const idleIdx = argv.indexOf('--idle-timeout');
+  let idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS;
+  if (idleIdx !== -1 && argv[idleIdx + 1]) {
+    const parsed = Number(argv[idleIdx + 1]);
+    if (!Number.isNaN(parsed) && parsed >= 0) {
+      idleTimeoutMs = parsed;
+    }
+  }
+  const authIdx = argv.indexOf('--auth');
+  const authProfile = authIdx !== -1 ? argv[authIdx + 1] : undefined;
+  const opts: DaemonOptions = { headed, idleTimeoutMs };
+  if (authProfile !== undefined) {
+    opts.authProfile = authProfile;
+  }
+  return opts;
+}
+
+const isDirectExecution =
+  process.argv[1] !== undefined &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isDirectExecution) {
+  const opts = parseCliArgs(process.argv.slice(2));
+  startDaemonServer(opts)
+    .then((daemon) => {
+      const handleSignal = (): void => {
+        void daemon.shutdown().then(() => process.exit(0));
+      };
+      process.on('SIGINT', handleSignal);
+      process.on('SIGTERM', handleSignal);
+    })
+    .catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`PlayPilot daemon 啟動失敗: ${message}\n`);
+      process.exit(1);
+    });
+}
