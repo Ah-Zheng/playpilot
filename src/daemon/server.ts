@@ -124,6 +124,31 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
             res: { id: req.id, ok: true, data: await session.fill(req.target, req.value) },
             shouldStop: false,
           };
+        case 'select':
+          return {
+            res: { id: req.id, ok: true, data: await session.select(req.target, req.value, req.byLabel) },
+            shouldStop: false,
+          };
+        case 'set-checked':
+          return {
+            res: { id: req.id, ok: true, data: await session.setChecked(req.target, req.checked) },
+            shouldStop: false,
+          };
+        case 'hover':
+          return {
+            res: { id: req.id, ok: true, data: await session.hover(req.target) },
+            shouldStop: false,
+          };
+        case 'upload':
+          return {
+            res: { id: req.id, ok: true, data: await session.upload(req.target, req.files) },
+            shouldStop: false,
+          };
+        case 'viewport':
+          return {
+            res: { id: req.id, ok: true, data: await session.setViewport(req.width, req.height) },
+            shouldStop: false,
+          };
         case 'press':
           return {
             res: { id: req.id, ok: true, data: await session.press(req.key) },
@@ -163,6 +188,58 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
         case 'auth-delete':
           return {
             res: { id: req.id, ok: true, data: await session.authDelete(req.name) },
+            shouldStop: false,
+          };
+        case 'watch-queue':
+          return {
+            res: { id: req.id, ok: true, data: await session.watchQueues(req.names) },
+            shouldStop: false,
+          };
+        case 'events': {
+          const eventOpts: { queue?: string; eventName?: string; clear?: boolean } = {};
+          if (req.queue !== undefined) eventOpts.queue = req.queue;
+          if (req.eventName !== undefined) eventOpts.eventName = req.eventName;
+          if (req.clear !== undefined) eventOpts.clear = req.clear;
+          return {
+            res: { id: req.id, ok: true, data: session.getQueueEvents(eventOpts) },
+            shouldStop: false,
+          };
+        }
+        case 'ga4': {
+          const ga4Opts: { eventName?: string; clear?: boolean } = {};
+          if (req.eventName !== undefined) ga4Opts.eventName = req.eventName;
+          if (req.clear !== undefined) ga4Opts.clear = req.clear;
+          return {
+            res: { id: req.id, ok: true, data: session.getGa4Events(ga4Opts) },
+            shouldStop: false,
+          };
+        }
+        case 'intercept-set': {
+          const setOpts: { navigation?: string; popup?: 'off' | 'block' | 'allow' } = {};
+          if (req.navigation !== undefined) setOpts.navigation = req.navigation;
+          if (req.popup !== undefined) setOpts.popup = req.popup;
+          return {
+            res: { id: req.id, ok: true, data: session.setIntercept(setOpts) },
+            shouldStop: false,
+          };
+        }
+        case 'intercept-status':
+          return {
+            res: { id: req.id, ok: true, data: session.getInterceptStatus() },
+            shouldStop: false,
+          };
+        case 'intercept-list': {
+          const listOpts: { kind?: 'navigation' | 'popup'; clear?: boolean } = {};
+          if (req.kind !== undefined) listOpts.kind = req.kind;
+          if (req.clear !== undefined) listOpts.clear = req.clear;
+          return {
+            res: { id: req.id, ok: true, data: session.getInterceptedNavs(listOpts) },
+            shouldStop: false,
+          };
+        }
+        case 'assert':
+          return {
+            res: { id: req.id, ok: true, data: await session.assert(req.spec) },
             shouldStop: false,
           };
       }

@@ -1,23 +1,38 @@
 #!/usr/bin/env node
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { Command } from 'commander';
 import { ensureDaemon, isDaemonRunning, sendCommand } from './client.js';
 import { formatSnapshotText } from './daemon/snapshot.js';
-import type {
-  ActionResultData,
-  AuthDeleteData,
-  AuthListData,
-  AuthLoadData,
-  AuthSaveData,
-  CheckData,
-  ConsoleEntry,
-  ConsoleFilterLevel,
-  EvalData,
-  NetworkEntry,
-  OpenData,
-  ScreenshotData,
-  SnapshotData,
-  StatusData,
-  WaitUntilState,
+import { executeTestScript, formatRunReportText } from './runner/executor.js';
+import { parseTestScript } from './runner/schema.js';
+import {
+  parseViewportArgs,
+  type ActionResultData,
+  type AssertResult,
+  type AssertSpec,
+  type AuthDeleteData,
+  type AuthListData,
+  type AuthLoadData,
+  type AuthSaveData,
+  type CheckData,
+  type ConsoleEntry,
+  type ConsoleFilterLevel,
+  type EvalData,
+  type Ga4EventEntry,
+  type InterceptConfig,
+  type InterceptedKind,
+  type InterceptedNavEntry,
+  type NetworkEntry,
+  type OpenData,
+  type PopupInterceptMode,
+  type QueueEventEntry,
+  type ScreenshotData,
+  type SnapshotData,
+  type StatusData,
+  type ViewportData,
+  type WaitUntilState,
+  type WatchQueueData,
 } from './protocol.js';
 
 const program = new Command();
@@ -45,6 +60,54 @@ function printActionResult(verb: string, data: ActionResultData): void {
       `本次新增錯誤: console=${data.newConsoleErrors}, network=${data.newNetworkErrors}`,
     ].join('\n') + '\n',
   );
+}
+
+function parseOptionalCount(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num < 0) {
+    throw new Error('--count 必須為大於等於 0 的整數');
+  }
+  return num;
+}
+
+function parseOptionalJsonMatch(raw: string | undefined): Record<string, unknown> | undefined {
+  if (raw === undefined) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('--match 必須為合法的 JSON 物件字串');
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('--match 必須為 JSON 物件（例如 \'{"currency":"TWD"}\'）');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+async function runAssertCli(spec: AssertSpec, json: boolean): Promise<void> {
+  try {
+    const result = await sendCommand<AssertResult>({ action: 'assert', spec });
+    if (json) {
+      printJson(result);
+    } else {
+      const badge = result.ok ? 'PASS' : 'FAIL';
+      process.stdout.write(`[${badge}] ${result.message}\n`);
+      if (!result.ok) {
+        if (result.expected !== undefined) {
+          process.stdout.write(`  預期: ${JSON.stringify(result.expected)}\n`);
+        }
+        if (result.actual !== undefined) {
+          process.stdout.write(`  實際: ${JSON.stringify(result.actual)}\n`);
+        }
+      }
+    }
+    if (!result.ok) {
+      process.exitCode = 1;
+    }
+  } catch (err) {
+    handleError(err);
+  }
 }
 
 program
@@ -223,6 +286,126 @@ program
       handleError(err);
     }
   });
+
+program
+  .command('select <target> <value>')
+  .description('選擇下拉選單項目（支援 @eN 編號或 CSS selector）')
+  .option('--by-label', '依顯示文字（label）而非 option value 選擇', false)
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (target: string, value: string, opts: { byLabel: boolean; json: boolean }) => {
+    try {
+      const data = await sendCommand<ActionResultData>({
+        action: 'select',
+        target,
+        value,
+        byLabel: opts.byLabel,
+      });
+      if (opts.json) {
+        printJson(data);
+      } else {
+        printActionResult(`選擇 ${target} `, data);
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+program
+  .command('checkbox <target>')
+  .description('勾選或取消勾選核取方塊／單選按鈕（支援 @eN 編號或 CSS selector）')
+  .option('--uncheck', '改為取消勾選', false)
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (target: string, opts: { uncheck: boolean; json: boolean }) => {
+    try {
+      const checked = !opts.uncheck;
+      const data = await sendCommand<ActionResultData>({
+        action: 'set-checked',
+        target,
+        checked,
+      });
+      if (opts.json) {
+        printJson(data);
+      } else {
+        printActionResult(`${checked ? '勾選' : '取消勾選'} ${target} `, data);
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+program
+  .command('hover <target>')
+  .description('將滑鼠懸停於指定元素（支援 @eN 編號或 CSS selector）')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (target: string, opts: { json: boolean }) => {
+    try {
+      const data = await sendCommand<ActionResultData>({ action: 'hover', target });
+      if (opts.json) {
+        printJson(data);
+      } else {
+        printActionResult(`懸停 ${target} `, data);
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+program
+  .command('upload <target> <files...>')
+  .description('對檔案輸入框上傳一或多個檔案（支援 @eN 編號或 CSS selector）')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (target: string, files: string[], opts: { json: boolean }) => {
+    try {
+      const resolvedFiles = files.map((filePath) => path.resolve(filePath));
+      const data = await sendCommand<ActionResultData>({
+        action: 'upload',
+        target,
+        files: resolvedFiles,
+      });
+      if (opts.json) {
+        printJson(data);
+      } else {
+        printActionResult(`上傳檔案至 ${target} `, data);
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+program
+  .command('viewport [width] [height]')
+  .description('設定瀏覽器視窗尺寸（例如 390 844、390x844，或使用 --mobile / --tablet / --desktop）')
+  .option('--mobile', '切換為手機尺寸（390x844）', false)
+  .option('--tablet', '切換為平板尺寸（768x1024）', false)
+  .option('--desktop', '切換為桌機尺寸（1440x900）', false)
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(
+    async (
+      width: string | undefined,
+      height: string | undefined,
+      opts: { mobile: boolean; tablet: boolean; desktop: boolean; json: boolean },
+    ) => {
+      try {
+        const size = parseViewportArgs(width, height, {
+          mobile: opts.mobile,
+          tablet: opts.tablet,
+          desktop: opts.desktop,
+        });
+        const data = await sendCommand<ViewportData>({
+          action: 'viewport',
+          width: size.width,
+          height: size.height,
+        });
+        if (opts.json) {
+          printJson(data);
+        } else {
+          process.stdout.write(`Viewport 已設定為 ${data.width}x${data.height}\n`);
+        }
+      } catch (err) {
+        handleError(err);
+      }
+    },
+  );
 
 program
   .command('press <key>')
@@ -420,6 +603,381 @@ program
       handleError(err);
     }
   });
+
+const eventsCmd = program
+  .command('events')
+  .description('監聽並查詢全域事件佇列（window.<name>.push）')
+  .option('--queue <name>', '只顯示指定全域事件佇列名稱')
+  .option('--event <name>', '只顯示指定事件名稱')
+  .option('--clear', '讀取後清空紀錄', false)
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (opts: { queue?: string; event?: string; clear: boolean; json: boolean }) => {
+    try {
+      const payload: { action: 'events'; queue?: string; eventName?: string; clear: boolean } = {
+        action: 'events',
+        clear: opts.clear,
+      };
+      if (opts.queue !== undefined) payload.queue = opts.queue;
+      if (opts.event !== undefined) payload.eventName = opts.event;
+      const entries = await sendCommand<QueueEventEntry[]>(payload);
+      if (opts.json) {
+        printJson(entries);
+      } else if (entries.length === 0) {
+        process.stdout.write('(無全域事件紀錄)\n');
+      } else {
+        for (const e of entries) {
+          const ev = e.eventName ? ` (${e.eventName})` : '';
+          process.stdout.write(`[${e.queue}${ev}] ${JSON.stringify(e.payload)}\n`);
+        }
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+eventsCmd
+  .command('watch <names...>')
+  .description('註冊要即時監聽的 window 全域事件陣列名稱（頁面跳轉前亦保留紀錄）')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (names: string[], opts: { json: boolean }) => {
+    try {
+      const data = await sendCommand<WatchQueueData>(
+        { action: 'watch-queue', names },
+        { autoStart: true },
+      );
+      if (opts.json) {
+        printJson(data);
+      } else {
+        process.stdout.write(`已啟用全域事件佇列監聽: ${data.queues.join(', ')}\n`);
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+program
+  .command('ga4')
+  .description('查看並解析 GA4 /g/collect 網路請求事件')
+  .option('--event <name>', '只顯示指定事件名稱（en 參數）')
+  .option('--clear', '讀取後清空紀錄', false)
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (opts: { event?: string; clear: boolean; json: boolean }) => {
+    try {
+      const payload: { action: 'ga4'; eventName?: string; clear: boolean } = {
+        action: 'ga4',
+        clear: opts.clear,
+      };
+      if (opts.event !== undefined) payload.eventName = opts.event;
+      const entries = await sendCommand<Ga4EventEntry[]>(payload);
+      if (opts.json) {
+        printJson(entries);
+      } else if (entries.length === 0) {
+        process.stdout.write('(無 GA4 請求紀錄)\n');
+      } else {
+        for (const e of entries) {
+          const tid = e.measurementId ? ` [${e.measurementId}]` : '';
+          process.stdout.write(`[GA4${tid}] ${e.eventName} ${JSON.stringify(e.params)}\n`);
+        }
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+const interceptCmd = program
+  .command('intercept')
+  .description('設定與查看頁面跳轉／新分頁（popup）攔截');
+
+interceptCmd
+  .command('set')
+  .description('設定導覽跳轉與新分頁攔截模式')
+  .option('--navigation <mode>', '導覽攔截：off | all | external | URL pattern（子字串或 /regex/）')
+  .option('--popup <mode>', '新分頁攔截：off | block | allow')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (opts: { navigation?: string; popup?: PopupInterceptMode; json: boolean }) => {
+    try {
+      if (opts.navigation === undefined && opts.popup === undefined) {
+        throw new Error('請至少指定 --navigation 或 --popup');
+      }
+      const payload: {
+        action: 'intercept-set';
+        navigation?: string;
+        popup?: PopupInterceptMode;
+      } = { action: 'intercept-set' };
+      if (opts.navigation !== undefined) payload.navigation = opts.navigation;
+      if (opts.popup !== undefined) payload.popup = opts.popup;
+      const data = await sendCommand<InterceptConfig>(payload, { autoStart: true });
+      if (opts.json) {
+        printJson(data);
+      } else {
+        process.stdout.write(`已設定攔截規則: navigation=${data.navigation}, popup=${data.popup}\n`);
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+interceptCmd
+  .command('status')
+  .description('查看目前的跳轉與新分頁攔截設定')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (opts: { json: boolean }) => {
+    try {
+      const data = await sendCommand<InterceptConfig>({ action: 'intercept-status' });
+      if (opts.json) {
+        printJson(data);
+      } else {
+        process.stdout.write(`攔截規則: navigation=${data.navigation}, popup=${data.popup}\n`);
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+interceptCmd
+  .command('list')
+  .description('查看已攔截或記錄到的跳轉與新分頁目標 URL')
+  .option('--kind <kind>', '過濾類型：navigation | popup')
+  .option('--clear', '讀取後清空紀錄', false)
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (opts: { kind?: InterceptedKind; clear: boolean; json: boolean }) => {
+    try {
+      if (opts.kind !== undefined && opts.kind !== 'navigation' && opts.kind !== 'popup') {
+        throw new Error('--kind 只允許 navigation 或 popup');
+      }
+      const payload: { action: 'intercept-list'; kind?: InterceptedKind; clear: boolean } = {
+        action: 'intercept-list',
+        clear: opts.clear,
+      };
+      if (opts.kind !== undefined) payload.kind = opts.kind;
+      const entries = await sendCommand<InterceptedNavEntry[]>(payload);
+      if (opts.json) {
+        printJson(entries);
+      } else if (entries.length === 0) {
+        process.stdout.write('(無跳轉或新分頁攔截紀錄)\n');
+      } else {
+        for (const e of entries) {
+          const state = e.blocked ? 'BLOCKED' : 'ALLOWED';
+          process.stdout.write(`[${e.kind.toUpperCase()}:${state}] ${e.targetUrl} (from ${e.fromUrl})\n`);
+        }
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+interceptCmd
+  .command('off')
+  .description('關閉所有跳轉與新分頁攔截')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (opts: { json: boolean }) => {
+    try {
+      const data = await sendCommand<InterceptConfig>({
+        action: 'intercept-set',
+        navigation: 'off',
+        popup: 'off',
+      });
+      if (opts.json) {
+        printJson(data);
+      } else {
+        process.stdout.write('已關閉所有跳轉與新分頁攔截\n');
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+const assertCmd = program
+  .command('assert')
+  .description('執行斷言驗證（不符合時回傳非 0 exit code）');
+
+assertCmd
+  .command('url <pattern>')
+  .description('驗證目前頁面 URL 符合指定子字串或 /regex/')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (pattern: string, opts: { json: boolean }) => {
+    await runAssertCli({ type: 'url', pattern }, opts.json);
+  });
+
+assertCmd
+  .command('text <text>')
+  .description('驗證頁面或指定元素包含指定文字')
+  .option('--target <selector>', '限定檢查指定元素（@eN 或 CSS selector）')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (text: string, opts: { target?: string; json: boolean }) => {
+    const spec: Extract<AssertSpec, { type: 'text' }> = { type: 'text', text };
+    if (opts.target !== undefined) spec.target = opts.target;
+    await runAssertCli(spec, opts.json);
+  });
+
+assertCmd
+  .command('visible <target>')
+  .description('驗證指定元素為可見狀態')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (target: string, opts: { json: boolean }) => {
+    await runAssertCli({ type: 'visible', target }, opts.json);
+  });
+
+assertCmd
+  .command('hidden <target>')
+  .description('驗證指定元素為隱藏或不存在狀態')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (target: string, opts: { json: boolean }) => {
+    await runAssertCli({ type: 'hidden', target }, opts.json);
+  });
+
+assertCmd
+  .command('value <target> <expected>')
+  .description('驗證輸入框或下拉選單目前的值符合預期')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (target: string, expected: string, opts: { json: boolean }) => {
+    await runAssertCli({ type: 'value', target, expected }, opts.json);
+  });
+
+assertCmd
+  .command('no-errors')
+  .description('驗證目前無任何 Console 或 Network 錯誤')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (opts: { json: boolean }) => {
+    await runAssertCli({ type: 'noErrors' }, opts.json);
+  });
+
+assertCmd
+  .command('events')
+  .description('驗證全域事件佇列紀錄符合條件')
+  .option('--queue <name>', '限定全域事件佇列名稱')
+  .option('--event <name>', '限定事件名稱')
+  .option('--count <n>', '驗證符合筆數必須剛好為 n')
+  .option('--match <json>', '部分比對 payload 欄位的 JSON 物件（字串支援 /regex/）')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(
+    async (opts: { queue?: string; event?: string; count?: string; match?: string; json: boolean }) => {
+      try {
+        const spec: Extract<AssertSpec, { type: 'events' }> = { type: 'events' };
+        if (opts.queue !== undefined) spec.queue = opts.queue;
+        if (opts.event !== undefined) spec.event = opts.event;
+        const count = parseOptionalCount(opts.count);
+        if (count !== undefined) spec.count = count;
+        const match = parseOptionalJsonMatch(opts.match);
+        if (match !== undefined) spec.match = match;
+        await runAssertCli(spec, opts.json);
+      } catch (err) {
+        handleError(err);
+      }
+    },
+  );
+
+assertCmd
+  .command('ga4 <event>')
+  .description('驗證 GA4 /g/collect 事件與參數符合條件')
+  .option('--count <n>', '驗證符合筆數必須剛好為 n')
+  .option('--match <json>', '部分比對 GA4 事件參數的 JSON 物件（字串支援 /regex/）')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (event: string, opts: { count?: string; match?: string; json: boolean }) => {
+    try {
+      const spec: Extract<AssertSpec, { type: 'ga4' }> = { type: 'ga4', event };
+      const count = parseOptionalCount(opts.count);
+      if (count !== undefined) spec.count = count;
+      const match = parseOptionalJsonMatch(opts.match);
+      if (match !== undefined) spec.match = match;
+      await runAssertCli(spec, opts.json);
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+assertCmd
+  .command('intercepted-url <pattern>')
+  .description('驗證已攔截的導覽跳轉目標 URL 符合指定子字串或 /regex/')
+  .option('--count <n>', '驗證符合筆數必須剛好為 n')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (pattern: string, opts: { count?: string; json: boolean }) => {
+    try {
+      const spec: Extract<AssertSpec, { type: 'interceptedUrl' }> = {
+        type: 'interceptedUrl',
+        pattern,
+      };
+      const count = parseOptionalCount(opts.count);
+      if (count !== undefined) spec.count = count;
+      await runAssertCli(spec, opts.json);
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+assertCmd
+  .command('popup-url <pattern>')
+  .description('驗證已攔截的新分頁（popup）目標 URL 符合指定子字串或 /regex/')
+  .option('--count <n>', '驗證符合筆數必須剛好為 n')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (pattern: string, opts: { count?: string; json: boolean }) => {
+    try {
+      const spec: Extract<AssertSpec, { type: 'popupUrl' }> = {
+        type: 'popupUrl',
+        pattern,
+      };
+      const count = parseOptionalCount(opts.count);
+      if (count !== undefined) spec.count = count;
+      await runAssertCli(spec, opts.json);
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+function collectVarOption(value: string, previous: string[]): string[] {
+  return [...previous, value];
+}
+
+function parseVarPairs(pairs: string[]): Record<string, string> {
+  const vars: Record<string, string> = {};
+  for (const pair of pairs) {
+    const eqIdx = pair.indexOf('=');
+    if (eqIdx <= 0) {
+      throw new Error(`無效的 --var 參數 "${pair}"，格式應為 KEY=VALUE`);
+    }
+    const key = pair.slice(0, eqIdx).trim();
+    const val = pair.slice(eqIdx + 1);
+    vars[key] = val;
+  }
+  return vars;
+}
+
+program
+  .command('run <script>')
+  .description('執行 YAML 測試腳本（失敗時自動截圖並收集現場證據）')
+  .option('--var <key=value>', '注入腳本變數（可重複指定，優先於環境變數）', collectVarOption, [])
+  .option('--headed', '若 Daemon 尚未啟動，以有視窗模式啟動', false)
+  .option('--no-evidence', '失敗時不自動截圖與收集現場摘要')
+  .option('--json', '以 JSON 格式輸出執行報告', false)
+  .action(
+    async (
+      scriptPath: string,
+      opts: { var: string[]; headed: boolean; evidence: boolean; json: boolean },
+    ) => {
+      try {
+        const resolvedPath = path.resolve(scriptPath);
+        const content = await fs.readFile(resolvedPath, 'utf8');
+        const cliVars = parseVarPairs(opts.var);
+        const mergedEnv: Record<string, string | undefined> = { ...process.env, ...cliVars };
+        const script = parseTestScript(content, mergedEnv, path.basename(resolvedPath));
+        const report = await executeTestScript(script, {
+          scriptDir: path.dirname(resolvedPath),
+          headed: opts.headed,
+          captureEvidenceOnFail: opts.evidence,
+        });
+        if (opts.json) {
+          printJson(report);
+        } else {
+          process.stdout.write(`${formatRunReportText(report)}\n`);
+        }
+        if (!report.ok) {
+          process.exitCode = 1;
+        }
+      } catch (err) {
+        handleError(err);
+      }
+    },
+  );
 
 const authCmd = program.command('auth').description('管理瀏覽器登入態（storageState）');
 

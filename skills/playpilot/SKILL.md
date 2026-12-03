@@ -31,17 +31,88 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
    - 依編號操作元素，不要猜測冗長的 CSS selector：
      ```bash
      playpilot fill @e2 "search keyword"
-     playpilot click @e3
+     playpilot select @e3 "option-value"   # 下拉選單（可加 --by-label 依顯示文字選）
+     playpilot checkbox @e4                # 勾選核取方塊／單選（加 --uncheck 取消勾選）
+     playpilot hover @e5                   # 懸停顯示選單或 Tooltip
+     playpilot upload @e6 ./sample.png     # 檔案上傳（支援多檔）
+     playpilot click @e7
      playpilot wait --text "搜尋結果"
+     playpilot viewport --mobile           # 切換 RWD 尺寸（亦支援 --tablet / --desktop / 390x844）
      ```
    - 頁面跳轉或 DOM 大幅更新後，重新執行 `playpilot snapshot -i` 取得最新編號。
-4. **視覺確認**：
+4. **埋點與事件驗證（可選）**：
+   - 監聽指定的全域事件陣列（由專案程式碼或環境變數取得目標名稱，切勿寫死敏感名稱）：
+     ```bash
+     playpilot events watch <queue-name>
+     playpilot open <url>
+     playpilot events --event <event-name> --json
+     ```
+   - 驗證實際送出的 GA4 `/g/collect` 請求：
+     ```bash
+     playpilot ga4 --event <event-name> --json
+     ```
+   - 點擊會觸發頁面跳轉或開新分頁時，先啟用攔截以避免離開當前頁：
+     ```bash
+     playpilot intercept set --navigation all --popup block
+     playpilot click @e3
+     playpilot intercept list --json
+     ```
+   - 直接用內建斷言指令做驗收檢查（失敗會以非 0 exit code 結束）：
+     ```bash
+     playpilot assert url "/checkout"
+     playpilot assert text "結帳成功"
+     playpilot assert visible "[data-testid=submit]"
+     playpilot assert events --event <event-name> --count 1 --match '{"currency":"TWD"}'
+     playpilot assert ga4 <event-name> --match '{"currency":"TWD"}'
+     playpilot assert intercepted-url "/checkout"
+     playpilot assert no-errors
+     ```
+5. **視覺確認**：
    ```bash
    playpilot screenshot
    ```
    取得輸出的檔案路徑後，直接用讀檔工具檢視截圖確認版面與視覺狀態。
-5. **收尾**：
+6. **收尾**：
    任務完成後若不需保留瀏覽器，執行 `playpilot stop` 釋放資源（未手動關閉時，Daemon 預設閒置 15 分鐘也會自動回收）。
+
+## 撰寫與執行 YAML 測試腳本（`playpilot run`）
+
+當你需要**讀完前端程式碼後，撰寫可重複執行的功能或埋點測試腳本**時，使用 YAML 宣告式腳本並透過 `playpilot run` 執行：
+
+1. **挑選穩定 Selector**：腳本中避免依賴單次會變動的 `@eN`，改用程式碼中穩定的 `data-testid`、`id`、語意 CSS selector 或 `aria-label`。
+2. **敏感設定參數化**：網址、帳號或追蹤佇列名稱一律使用 `${ENV_VAR}`（或 `${VAR:-default}`），執行時以 `--var KEY=VALUE` 或環境變數注入，**切勿寫死內部網址或敏感變數名稱**。
+3. **YAML 腳本結構範例**：
+   ```yaml
+   name: 商品頁結帳互動與埋點驗證
+   auth: work                         # 選填：自動載入已儲存的登入態
+   viewport: desktop                  # 選填：mobile | tablet | desktop | { width, height }
+   watchQueues: ["${TRACKING_QUEUE}"] # 選填：動態指定要監聽的 window 全域事件陣列
+   intercept:
+     navigation: external             # off | all | external | <子字串或 /regex/>
+     popup: block                     # off | block | allow
+
+   steps:
+     - open: "${BASE_URL}/product/123"
+     - clear: [events, ga4, navigations]
+     - select: { target: "[data-testid=spec]", value: "large" }
+     - check: "#agree"
+     - click: "[data-testid=buy-now]"
+     - assert:
+         noErrors: true
+         interceptedUrl: "/checkout"
+         events:
+           event: "begin_checkout"
+           count: 1
+           match: { currency: "TWD" }
+         ga4:
+           event: "begin_checkout"
+           match: { currency: "TWD" }
+   ```
+4. **執行與除錯**：
+   ```bash
+   playpilot run ./e2e/checkout.yaml --var BASE_URL=http://localhost:3000 --var TRACKING_QUEUE=<queue>
+   ```
+   - 支援 `--json` 輸出結構化報告；失敗時會以非 0 exit code 結束，並**自動截圖與附帶現場摘要**（URL、Console／Network 錯誤、最近事件與跳轉攔截紀錄），直接檢視截圖與摘要即可定位問題。
 
 ## 登入態處理
 

@@ -5,7 +5,11 @@ import {
   getAuthDir,
   getAuthFilePath,
   getScreenshotsDir,
+  shouldInterceptNavigation,
+  validateQueueName,
   type ActionResultData,
+  type AssertResult,
+  type AssertSpec,
   type AuthDeleteData,
   type AuthListData,
   type AuthLoadData,
@@ -14,15 +18,144 @@ import {
   type ConsoleEntry,
   type ConsoleFilterLevel,
   type EvalData,
+  type Ga4EventEntry,
+  type InterceptConfig,
+  type InterceptedKind,
+  type InterceptedNavEntry,
   type NetworkEntry,
   type OpenData,
+  type PopupInterceptMode,
+  type QueueEventEntry,
   type ScreenshotData,
   type SnapshotData,
   type StatusData,
+  type ViewportData,
   type WaitUntilState,
+  type WatchQueueData,
 } from '../protocol.js';
-import { EventCollector } from './collector.js';
+import { runAssertion } from './assert.js';
+import { EventCollector, extractQueueEventName } from './collector.js';
 import { captureSnapshot, resolveLocator } from './snapshot.js';
+
+interface QueuePushMessage {
+  queue: string;
+  url: string;
+  payload: unknown;
+}
+
+function installQueueHookInPage(queueName: string): void {
+  const win = window as unknown as Record<string, unknown>;
+  const hooked = (win['__playpilotHookedQueues'] as Record<string, boolean> | undefined) ?? {};
+  win['__playpilotHookedQueues'] = hooked;
+  if (hooked[queueName]) {
+    return;
+  }
+  hooked[queueName] = true;
+
+  const safeClone = (value: unknown, depth = 0, seen?: WeakSet<object>): unknown => {
+    if (value === null || value === undefined) return value;
+    const t = typeof value;
+    if (t === 'string' || t === 'number' || t === 'boolean') return value;
+    if (t === 'bigint') return value.toString();
+    if (t === 'function' || t === 'symbol') return `[${t}]`;
+    if (depth > 6) return '[MaxDepth]';
+    if (typeof Element !== 'undefined' && value instanceof Element) {
+      return `[Element:${value.tagName.toLowerCase()}]`;
+    }
+    const tracker = seen ?? new WeakSet<object>();
+    if (typeof value === 'object') {
+      if (tracker.has(value)) return '[Circular]';
+      tracker.add(value);
+      if (Array.isArray(value)) {
+        return value.map((item) => safeClone(item, depth + 1, tracker));
+      }
+      if (value instanceof Date) {
+        return value.toISOString();
+      }
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        out[k] = safeClone(v, depth + 1, tracker);
+      }
+      return out;
+    }
+    return String(value);
+  };
+
+  const emit = (item: unknown): void => {
+    const binding = win['__playpilotQueuePush'];
+    if (typeof binding === 'function') {
+      try {
+        (binding as (msg: QueuePushMessage) => void)({
+          queue: queueName,
+          url: window.location.href,
+          payload: safeClone(item),
+        });
+      } catch {
+        // 忽略瀏覽器關閉或導離瞬間的 binding 錯誤
+      }
+    }
+  };
+
+  const instrumentArray = (arr: unknown[]): void => {
+    const tagged = arr as unknown[] & { __ppWrapped?: boolean };
+    if (tagged.__ppWrapped) return;
+    Object.defineProperty(tagged, '__ppWrapped', { value: true, enumerable: false });
+
+    for (const existing of arr) {
+      emit(existing);
+    }
+
+    let currentPush: (...items: unknown[]) => number = Array.prototype.push;
+    let pushDepth = 0;
+    const wrapPush = (fn: (...items: unknown[]) => number) => {
+      return function (this: unknown[], ...items: unknown[]): number {
+        const isOutermost = pushDepth === 0;
+        pushDepth += 1;
+        try {
+          const res = fn.apply(this, items);
+          if (isOutermost) {
+            for (const item of items) {
+              emit(item);
+            }
+          }
+          return res;
+        } finally {
+          pushDepth -= 1;
+        }
+      };
+    };
+
+    let wrappedPush = wrapPush(currentPush);
+    Object.defineProperty(arr, 'push', {
+      configurable: true,
+      enumerable: false,
+      get: () => wrappedPush,
+      set: (next: unknown) => {
+        if (typeof next === 'function') {
+          currentPush = next as (...items: unknown[]) => number;
+          wrappedPush = wrapPush(currentPush);
+        }
+      },
+    });
+  };
+
+  let currentValue = win[queueName];
+  if (Array.isArray(currentValue)) {
+    instrumentArray(currentValue);
+  }
+
+  Object.defineProperty(win, queueName, {
+    configurable: true,
+    enumerable: true,
+    get: () => currentValue,
+    set: (next: unknown) => {
+      currentValue = next;
+      if (Array.isArray(next)) {
+        instrumentArray(next);
+      }
+    },
+  });
+}
 
 export interface LaunchOptions {
   headed: boolean;
@@ -35,6 +168,78 @@ export class BrowserSession {
   private page: Page | null = null;
   private headed = false;
   private readonly collector = new EventCollector();
+  private readonly watchedQueues = new Set<string>();
+  private interceptConfig: InterceptConfig = { navigation: 'off', popup: 'off' };
+  private allowExplicitNavigation = false;
+
+  private async handlePopup(popup: Page): Promise<void> {
+    const mode = this.interceptConfig.popup;
+    if (mode === 'off') {
+      return;
+    }
+    const fromUrl = this.page && !this.page.isClosed() ? this.page.url() : '';
+    let recorded = false;
+    const recordOnce = (targetUrl: string, blocked: boolean): void => {
+      if (recorded) return;
+      recorded = true;
+      this.collector.pushInterceptedNav({
+        timestamp: new Date().toISOString(),
+        kind: 'popup',
+        fromUrl,
+        targetUrl,
+        blocked,
+      });
+    };
+
+    if (mode === 'block') {
+      const initialUrl = popup.url();
+      if (initialUrl && initialUrl !== 'about:blank') {
+        recordOnce(initialUrl, true);
+        await popup.close().catch(() => {});
+        return;
+      }
+
+      try {
+        await popup.route('**/*', async (route) => {
+          const req = route.request();
+          if (req.isNavigationRequest() && req.frame() === popup.mainFrame()) {
+            recordOnce(req.url(), true);
+          }
+          await route.abort('aborted').catch(() => {});
+        });
+      } catch {
+        // popup 可能已經關閉
+      }
+
+      const started = Date.now();
+      while (!recorded && !popup.isClosed() && Date.now() - started < 1_000) {
+        const currentUrl = popup.url();
+        if (currentUrl && currentUrl !== 'about:blank') {
+          recordOnce(currentUrl, true);
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      if (!recorded) {
+        recordOnce(popup.url() || 'about:blank', true);
+      }
+      await popup.close().catch(() => {});
+      return;
+    }
+
+    // mode === 'allow'
+    const initialUrl = popup.url();
+    if (initialUrl && initialUrl !== 'about:blank') {
+      recordOnce(initialUrl, false);
+      return;
+    }
+    try {
+      await popup.waitForURL((url) => url.href !== 'about:blank', { timeout: 2_000 });
+    } catch {
+      // 若為 about:blank 則直接記錄
+    }
+    recordOnce(popup.url() || 'about:blank', false);
+  }
 
   private async createContextAndPage(storageStatePath?: string): Promise<void> {
     if (!this.browser) {
@@ -50,9 +255,56 @@ export class BrowserSession {
       contextOptions.storageState = storageStatePath;
     }
     this.context = await this.browser.newContext(contextOptions);
-    this.page = await this.context.newPage();
+    await this.context.exposeBinding('__playpilotQueuePush', (_source, msg: QueuePushMessage) => {
+      const eventName = extractQueueEventName(msg.payload);
+      const entry: QueueEventEntry = {
+        timestamp: new Date().toISOString(),
+        queue: msg.queue,
+        url: msg.url,
+        payload: msg.payload,
+      };
+      if (eventName !== undefined) {
+        entry.eventName = eventName;
+      }
+      this.collector.pushQueueEvent(entry);
+    });
+    for (const queueName of this.watchedQueues) {
+      await this.context.addInitScript(installQueueHookInPage, queueName);
+    }
+    const page = await this.context.newPage();
+    this.page = page;
     this.collector.clearAll();
-    this.collector.attach(this.page);
+    this.collector.attach(page);
+
+    await page.route('**/*', async (route) => {
+      const req = route.request();
+      if (
+        !this.allowExplicitNavigation &&
+        this.interceptConfig.navigation !== 'off' &&
+        req.isNavigationRequest() &&
+        req.frame() === page.mainFrame()
+      ) {
+        const fromUrl = page.url();
+        const targetUrl = req.url();
+        if (shouldInterceptNavigation(this.interceptConfig.navigation, fromUrl, targetUrl)) {
+          this.collector.markIgnoredFailedRequest(req);
+          this.collector.pushInterceptedNav({
+            timestamp: new Date().toISOString(),
+            kind: 'navigation',
+            fromUrl,
+            targetUrl,
+            blocked: true,
+          });
+          await route.abort('aborted');
+          return;
+        }
+      }
+      await route.continue();
+    });
+
+    page.on('popup', (popup) => {
+      void this.handlePopup(popup);
+    });
   }
 
   async launch(options: LaunchOptions): Promise<void> {
@@ -108,7 +360,13 @@ export class BrowserSession {
   async open(url: string, waitUntil: WaitUntilState = 'load'): Promise<OpenData> {
     const page = this.ensurePage();
     const before = this.collector.getCounts();
-    const response = await page.goto(url, { waitUntil, timeout: 30_000 });
+    this.allowExplicitNavigation = true;
+    let response;
+    try {
+      response = await page.goto(url, { waitUntil, timeout: 30_000 });
+    } finally {
+      this.allowExplicitNavigation = false;
+    }
     const after = this.collector.getCounts();
     return {
       url: page.url(),
@@ -136,6 +394,50 @@ export class BrowserSession {
       const locator = await resolveLocator(page, target);
       await locator.fill(value, { timeout: 15_000 });
     });
+  }
+
+  async select(target: string, value: string, byLabel = false): Promise<ActionResultData> {
+    return this.withActionSummary(async (page) => {
+      const locator = await resolveLocator(page, target);
+      await locator.selectOption(byLabel ? { label: value } : value, { timeout: 15_000 });
+    });
+  }
+
+  async setChecked(target: string, checked: boolean): Promise<ActionResultData> {
+    return this.withActionSummary(async (page) => {
+      const locator = await resolveLocator(page, target);
+      await locator.setChecked(checked, { timeout: 15_000 });
+    });
+  }
+
+  async hover(target: string): Promise<ActionResultData> {
+    return this.withActionSummary(async (page) => {
+      const locator = await resolveLocator(page, target);
+      await locator.hover({ timeout: 15_000 });
+    });
+  }
+
+  async upload(target: string, files: string[]): Promise<ActionResultData> {
+    if (files.length === 0) {
+      throw new Error('upload 指令至少需要指定一個檔案路徑');
+    }
+    const resolvedFiles = files.map((f) => path.resolve(f));
+    for (const filePath of resolvedFiles) {
+      await this.ensureFileExists(filePath, `找不到欲上傳的檔案: ${filePath}`);
+    }
+    return this.withActionSummary(async (page) => {
+      const locator = await resolveLocator(page, target);
+      await locator.setInputFiles(resolvedFiles, { timeout: 15_000 });
+    });
+  }
+
+  async setViewport(width: number, height: number): Promise<ViewportData> {
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+      throw new Error('viewport 寬與高必須為正整數');
+    }
+    const page = this.ensurePage();
+    await page.setViewportSize({ width, height });
+    return { width, height };
   }
 
   async press(key: string): Promise<ActionResultData> {
@@ -245,6 +547,66 @@ export class BrowserSession {
 
   getNetwork(failedOnly = false, clear = false): NetworkEntry[] {
     return this.collector.getNetwork(failedOnly, clear);
+  }
+
+  async watchQueues(names: string[]): Promise<WatchQueueData> {
+    if (names.length === 0) {
+      throw new Error('請至少指定一個全域事件佇列名稱');
+    }
+    const context = this.ensureContext();
+    const page = this.ensurePage();
+    for (const rawName of names) {
+      const name = validateQueueName(rawName);
+      if (!this.watchedQueues.has(name)) {
+        this.watchedQueues.add(name);
+        await context.addInitScript(installQueueHookInPage, name);
+      }
+      await page.evaluate(installQueueHookInPage, name);
+    }
+    return { queues: Array.from(this.watchedQueues) };
+  }
+
+  getQueueEvents(options?: { queue?: string; eventName?: string; clear?: boolean }): QueueEventEntry[] {
+    return this.collector.getQueueEvents(options);
+  }
+
+  getGa4Events(options?: { eventName?: string; clear?: boolean }): Ga4EventEntry[] {
+    return this.collector.getGa4Events(options);
+  }
+
+  setIntercept(options: { navigation?: string; popup?: PopupInterceptMode }): InterceptConfig {
+    if (options.navigation !== undefined) {
+      const nav = options.navigation.trim();
+      if (nav.length >= 2 && nav.startsWith('/') && nav.endsWith('/')) {
+        try {
+          new RegExp(nav.slice(1, -1));
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          throw new Error(`無效的導覽攔截正則表達式 "${nav}": ${msg}`);
+        }
+      }
+      this.interceptConfig = { ...this.interceptConfig, navigation: nav || 'off' };
+    }
+    if (options.popup !== undefined) {
+      if (options.popup !== 'off' && options.popup !== 'block' && options.popup !== 'allow') {
+        throw new Error('popup 攔截模式只允許 off | block | allow');
+      }
+      this.interceptConfig = { ...this.interceptConfig, popup: options.popup };
+    }
+    return { ...this.interceptConfig };
+  }
+
+  getInterceptStatus(): InterceptConfig {
+    return { ...this.interceptConfig };
+  }
+
+  getInterceptedNavs(options?: { kind?: InterceptedKind; clear?: boolean }): InterceptedNavEntry[] {
+    return this.collector.getInterceptedNavs(options);
+  }
+
+  async assert(spec: AssertSpec): Promise<AssertResult> {
+    const page = this.ensurePage();
+    return runAssertion(page, this.collector, spec);
   }
 
   async status(): Promise<StatusData> {

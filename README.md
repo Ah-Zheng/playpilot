@@ -44,8 +44,13 @@ playpilot stop
 playpilot snapshot               # 萃取頁面結構與 @eN 編號
 playpilot snapshot -i            # 僅列出可互動元素（最省 Token）
 playpilot fill @e2 "hello"       # 填寫表單
-playpilot click @e3              # 點擊元素（也支援一般 CSS selector）
+playpilot select @e3 "tw"        # 選擇下拉選單（加 --by-label 可依顯示文字選擇）
+playpilot checkbox @e4           # 勾選核取方塊（加 --uncheck 取消勾選）
+playpilot hover @e5              # 滑鼠懸停於元素
+playpilot upload @e6 ./demo.png  # 上傳一或多個檔案
+playpilot click @e7              # 點擊元素（也支援一般 CSS selector）
 playpilot press Enter            # 送出按鍵
+playpilot viewport --mobile      # 切換視窗尺寸（--mobile / --tablet / --desktop / 390x844）
 playpilot wait 500               # 等待毫秒數
 playpilot wait @e4               # 等待元素可見
 playpilot wait --text "完成"      # 等待文字出現
@@ -59,7 +64,21 @@ playpilot screenshot             # 截圖並輸出檔案路徑
 playpilot screenshot ./out.png --full
 playpilot console --level error  # 查看 Console 錯誤與 JS 例外
 playpilot network --failed       # 查看失敗或 HTTP >= 400 的網路請求
+playpilot events watch <name>    # 監聽指定 window.<name> 全域事件陣列（跳轉亦保留）
+playpilot events --event <ev>    # 查詢已收集的全域事件（支援 --queue / --clear）
+playpilot ga4 --event <ev>       # 查看並解析 GA4 /g/collect 請求事件
+playpilot intercept set --navigation all --popup block  # 攔截跳轉與新分頁
+playpilot intercept list         # 查看被攔截的目標 URL 清單
+playpilot intercept off          # 關閉所有攔截
+playpilot assert url "/home"     # 斷言驗證（支援 url/text/visible/hidden/value/no-errors/events/ga4/intercepted-url/popup-url）
 ```
+
+### 測試腳本執行（YAML）
+```bash
+playpilot run ./checkout.yaml --var BASE_URL=http://localhost:3000
+playpilot run ./checkout.yaml --headed --json
+```
+支援步驟：`open`、`click`、`fill`、`select`、`check`、`uncheck`、`hover`、`upload`、`press`、`viewport`、`wait`、`watchQueues`、`intercept`、`clear`、`screenshot`、`assert`。任一步驟失敗時會自動截圖並附帶現場錯誤與事件摘要。
 
 ### 登入態管理（`storageState`）
 ```bash

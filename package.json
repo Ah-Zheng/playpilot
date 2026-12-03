@@ -26,7 +26,8 @@
   },
   "dependencies": {
     "commander": "^14.0.0",
-    "playwright": "^1.52.0"
+    "playwright": "^1.52.0",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
