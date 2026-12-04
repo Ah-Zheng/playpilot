@@ -26,6 +26,8 @@ export interface StatusData {
   running: boolean;
   pid: number;
   headed: boolean;
+  /** 是否顯示假游標動畫 */
+  cursor: boolean;
   /** 實際啟動的瀏覽器來源：bundled | chrome | msedge */
   browser: string;
   url: string;
@@ -48,6 +50,8 @@ export interface ScreenshotData {
   path: string;
   url: string;
   fullPage: boolean;
+  /** 僅在要求標記時出現：是否成功標記最後互動位置 */
+  marked?: boolean;
 }
 
 export interface CheckData {
@@ -203,7 +207,7 @@ export type DaemonRequestPayload =
   | { action: 'status' }
   | { action: 'stop' }
   | { action: 'open'; url: string; waitUntil?: WaitUntilState }
-  | { action: 'screenshot'; path?: string; fullPage?: boolean }
+  | { action: 'screenshot'; path?: string; fullPage?: boolean; mark?: boolean }
   | { action: 'console'; level?: ConsoleFilterLevel; clear?: boolean }
   | { action: 'network'; failedOnly?: boolean; clear?: boolean }
   | { action: 'check' }

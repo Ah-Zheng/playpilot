@@ -138,7 +138,8 @@ pnpm package:macos
 ### 生命週期與導覽
 ```bash
 playpilot start                  # 啟動背景瀏覽器（headless）
-playpilot start --headed         # 有視窗模式（適合手動登入或除錯）
+playpilot start --headed         # 有視窗模式（適合手動登入或除錯），會顯示假游標與點擊波紋
+playpilot start --headed --no-cursor  # 有視窗但不顯示假游標
 playpilot start --auth work      # 啟動時載入已儲存的登入態
 playpilot open https://example.com
 playpilot status
@@ -172,6 +173,7 @@ playpilot eval "document.title"  # 執行 JavaScript 並回傳結果
 playpilot check                  # 一鍵健康檢查（Console + Network 錯誤）
 playpilot screenshot             # 截圖並輸出檔案路徑
 playpilot screenshot ./out.png --full
+playpilot screenshot --mark      # 以紅圈標記最後一次互動位置（換頁後不標記）
 playpilot console --level error  # 查看 Console 錯誤與 JS 例外
 playpilot network --failed       # 查看失敗或 HTTP >= 400 的網路請求
 # console / network / check 預設合併重複項、截短訊息與 URL、只列最近 20 組；--limit 0 取消上限，--full 看完整內容
@@ -189,7 +191,7 @@ playpilot assert url "/home"     # 斷言驗證（支援 url/text/visible/hidden
 playpilot run ./checkout.yaml --var BASE_URL=http://localhost:3000
 playpilot run ./checkout.yaml --headed --json
 ```
-支援步驟：`open`、`click`、`fill`、`select`、`check`、`uncheck`、`hover`、`upload`、`press`、`viewport`、`wait`、`watchQueues`、`intercept`、`clear`、`screenshot`、`assert`。任一步驟失敗時會自動截圖並附帶現場錯誤與事件摘要。
+支援步驟：`open`、`click`、`fill`、`select`、`check`、`uncheck`、`hover`、`upload`、`press`、`viewport`、`wait`、`watchQueues`、`intercept`、`clear`、`screenshot`、`assert`。任一步驟失敗時會自動截圖（標記最後互動位置）並附帶現場錯誤與事件摘要；`screenshot` 步驟可用 `{ mark: true }` 標記最後互動位置。
 
 ### 登入態管理（`storageState`）
 ```bash

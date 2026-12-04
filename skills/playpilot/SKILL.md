@@ -18,6 +18,7 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
    playpilot start --auth <profile>
    playpilot open <url>
    ```
+   使用者想在視窗中看你操作時用 `playpilot start --headed`：每次 click／fill／hover 前會顯示假游標與點擊波紋（每個動作約多 0.35 秒；`--no-cursor` 可關閉）。假游標不會出現在 snapshot 與截圖中，也不增加輸出。
 2. **先做健康檢查**：
    ```bash
    playpilot check
@@ -73,7 +74,7 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
    ```bash
    playpilot screenshot
    ```
-   取得輸出的檔案路徑後，直接用讀檔工具檢視截圖確認版面與視覺狀態。截圖很耗 Token，能用 `assert` 或 `snapshot` 確認的就不要截圖，也避免使用 `--full`。
+   取得輸出的檔案路徑後，直接用讀檔工具檢視截圖確認版面與視覺狀態。要確認剛才點到哪裡時加 `--mark`，會以紅圈標出最後一次 click／fill／hover 等互動位置（換頁或 URL 變更後不標記，輸出會註明）。截圖很耗 Token，能用 `assert` 或 `snapshot` 確認的就不要截圖，也避免使用 `--full`。
 6. **收尾**：
    任務完成後若不需保留瀏覽器，執行 `playpilot stop` 釋放資源（未手動關閉時，Daemon 預設閒置 15 分鐘也會自動回收）。
 

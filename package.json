@@ -1,6 +1,6 @@
 {
   "name": "playpilot",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Lightweight Playwright-based local browser control and web inspection CLI for developers and AI agents.",
   "type": "module",
   "engines": {

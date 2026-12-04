@@ -20,6 +20,8 @@ export interface DaemonOptions {
   idleTimeoutMs?: number;
   authProfile?: string;
   browser?: BrowserPreference;
+  /** 是否顯示假游標動畫（預設與 headed 相同） */
+  cursor?: boolean;
 }
 
 export interface RunningDaemon {
@@ -53,6 +55,9 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
   }
   if (options.browser !== undefined) {
     launchOpts.browser = options.browser;
+  }
+  if (options.cursor !== undefined) {
+    launchOpts.cursor = options.cursor;
   }
   await session.launch(launchOpts);
 
@@ -100,7 +105,7 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
           };
         case 'screenshot':
           return {
-            res: { id: req.id, ok: true, data: await session.screenshot(req.path, req.fullPage) },
+            res: { id: req.id, ok: true, data: await session.screenshot(req.path, req.fullPage, req.mark) },
             shouldStop: false,
           };
         case 'console':
@@ -321,6 +326,9 @@ function parseCliArgs(argv: string[]): DaemonOptions {
   const opts: DaemonOptions = { headed, idleTimeoutMs, browser: parseBrowserPreference(browserRaw) };
   if (authProfile !== undefined) {
     opts.authProfile = authProfile;
+  }
+  if (argv.includes('--no-cursor')) {
+    opts.cursor = false;
   }
   return opts;
 }

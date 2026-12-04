@@ -108,7 +108,7 @@ async function captureFailureEvidence(): Promise<FailureEvidence> {
   }
 
   try {
-    const shot = await sendCommand<ScreenshotData>({ action: 'screenshot', fullPage: false });
+    const shot = await sendCommand<ScreenshotData>({ action: 'screenshot', fullPage: false, mark: true });
     evidence.screenshotPath = shot.path;
   } catch {
     // 忽略截圖失敗
@@ -312,13 +312,14 @@ export async function executeTestScript(
           await runClearTargets(step.targets);
           break;
         case 'screenshot': {
-          const payload: { action: 'screenshot'; path?: string; fullPage?: boolean } = {
+          const payload: { action: 'screenshot'; path?: string; fullPage?: boolean; mark?: boolean } = {
             action: 'screenshot',
           };
           if (step.path !== undefined) {
             payload.path = path.resolve(options.scriptDir, step.path);
           }
           if (step.fullPage !== undefined) payload.fullPage = step.fullPage;
+          if (step.mark !== undefined) payload.mark = step.mark;
           details = await sendCommand(payload);
           break;
         }

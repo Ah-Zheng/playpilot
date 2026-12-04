@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Command } from 'commander';
-import { ensureDaemon, isDaemonRunning, sendCommand } from './client.js';
+import { ensureDaemon, isDaemonRunning, sendCommand, type StartDaemonOptions } from './client.js';
 import { BROWSER_PREFERENCES, parseBrowserPreference, type BrowserPreference } from './daemon/browserResolve.js';
 import { formatSnapshotText } from './daemon/snapshot.js';
 import {
@@ -133,17 +133,23 @@ program
   .option('--idle-minutes <minutes>', '無操作自動關閉分鐘數（0 表示不自動關閉）', '15')
   .option('--auth <name>', '啟動時自動載入已儲存的登入態')
   .option('--browser <source>', `瀏覽器來源：${BROWSER_PREFERENCES.join(' | ')}（預設讀 PLAYPILOT_BROWSER，否則 auto）`)
+  .option('--no-cursor', 'headed 模式不顯示假游標與點擊波紋')
   .option('--json', '以 JSON 格式輸出', false)
-  .action(async (opts: { headed: boolean; idleMinutes: string; auth?: string; browser?: string; json: boolean }) => {
+  .action(
+    async (opts: {
+      headed: boolean;
+      idleMinutes: string;
+      auth?: string;
+      browser?: string;
+      cursor: boolean;
+      json: boolean;
+    }) => {
     try {
       const idleMinutes = Number(opts.idleMinutes);
       if (Number.isNaN(idleMinutes) || idleMinutes < 0) {
         throw new Error('--idle-minutes 必須為大於等於 0 的數字');
       }
-      const startOpts: { headed: boolean; idleMinutes: number; authProfile?: string; browser?: BrowserPreference } = {
-        headed: opts.headed,
-        idleMinutes,
-      };
+      const startOpts: StartDaemonOptions = { headed: opts.headed, idleMinutes, cursor: opts.cursor };
       if (opts.auth !== undefined) {
         startOpts.authProfile = opts.auth;
       }
@@ -163,7 +169,8 @@ program
     } catch (err) {
       handleError(err);
     }
-  });
+    },
+  );
 
 program
   .command('stop')
@@ -529,13 +536,17 @@ program
   .command('screenshot [path]')
   .description('對當前頁面截圖並輸出檔案路徑')
   .option('--full', '截取完整捲動頁面', false)
+  .option('--mark', '在截圖上以紅圈標記最後一次互動（click/fill/hover 等）的位置', false)
   .option('--json', '以 JSON 格式輸出', false)
-  .action(async (targetPath: string | undefined, opts: { full: boolean; json: boolean }) => {
+  .action(async (targetPath: string | undefined, opts: { full: boolean; mark: boolean; json: boolean }) => {
     try {
-      const payload: { action: 'screenshot'; path?: string; fullPage: boolean } = {
+      const payload: { action: 'screenshot'; path?: string; fullPage: boolean; mark?: boolean } = {
         action: 'screenshot',
         fullPage: opts.full,
       };
+      if (opts.mark) {
+        payload.mark = true;
+      }
       if (targetPath !== undefined) {
         payload.path = targetPath;
       }
@@ -543,7 +554,9 @@ program
       if (opts.json) {
         printJson(data);
       } else {
-        process.stdout.write(`截圖已儲存: ${data.path}\n`);
+        const markNote =
+          data.marked === undefined ? '' : data.marked ? ' (已標記最後互動位置)' : ' (未標記：尚無互動或頁面已變更)';
+        process.stdout.write(`截圖已儲存: ${data.path}${markNote}\n`);
       }
     } catch (err) {
       handleError(err);

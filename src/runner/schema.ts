@@ -25,7 +25,7 @@ export type TestStep =
   | { type: 'watchQueues'; names: string[] }
   | { type: 'intercept'; navigation?: string; popup?: PopupInterceptMode }
   | { type: 'clear'; targets: ClearTarget[] }
-  | { type: 'screenshot'; path?: string; fullPage?: boolean }
+  | { type: 'screenshot'; path?: string; fullPage?: boolean; mark?: boolean }
   | { type: 'assert'; specs: AssertSpec[] };
 
 export interface TestScript {
@@ -384,6 +384,7 @@ function parseStep(raw: unknown, index: number): TestStep {
         const step: Extract<TestStep, { type: 'screenshot' }> = { type: 'screenshot' };
         if (typeof val['path'] === 'string') step.path = val['path'];
         if (typeof val['fullPage'] === 'boolean') step.fullPage = val['fullPage'];
+        if (typeof val['mark'] === 'boolean') step.mark = val['mark'];
         return step;
       }
       throw new Error(`${ctx} screenshot 格式無效`);

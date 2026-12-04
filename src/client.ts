@@ -19,6 +19,8 @@ export interface StartDaemonOptions {
   idleMinutes?: number;
   authProfile?: string;
   browser?: BrowserPreference;
+  /** false 時關閉 headed 模式的假游標動畫 */
+  cursor?: boolean;
 }
 
 export function isDaemonRunning(): Promise<boolean> {
@@ -82,6 +84,9 @@ export async function ensureDaemon(options: StartDaemonOptions = {}): Promise<{ 
   }
   if (options.browser !== undefined) {
     args.push('--browser', options.browser);
+  }
+  if (options.cursor === false) {
+    args.push('--no-cursor');
   }
 
   const child = spawn(process.execPath, args, {

@@ -609,4 +609,84 @@ describe('PlayPilot daemon integration', () => {
     });
     expect(rPopup.ok).toBe(true);
   }, 30_000);
+
+  it('shows a non-blocking fake cursor and keeps it out of snapshot and screenshots', async () => {
+    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0, cursor: true });
+
+    const status = await sendCommand<StatusData>({ action: 'status' });
+    expect(status.cursor).toBe(true);
+
+    const html = encodeURIComponent(`<!doctype html>
+      <html>
+        <head><title>Cursor Page</title></head>
+        <body style="height:3000px">
+          <button id="btn" style="margin-top:1500px">Add</button>
+          <span id="count">0</span>
+          <script>
+            document.getElementById('btn').addEventListener('click', () => {
+              const el = document.getElementById('count');
+              el.textContent = String(Number(el.textContent) + 1);
+            });
+          </script>
+        </body>
+      </html>`);
+    await sendCommand<OpenData>({ action: 'open', url: `data:text/html;charset=utf-8,${html}` });
+
+    // 第二次點擊時游標已停在按鈕上，若覆蓋層攔截指標事件，Playwright 會判定無法點擊
+    await sendCommand({ action: 'click', target: '#btn' });
+    await sendCommand({ action: 'click', target: '#btn' });
+    const count = await sendCommand<EvalData>({
+      action: 'eval',
+      expression: "document.getElementById('count').textContent",
+    });
+    expect(count.result).toBe('2');
+
+    const overlay = await sendCommand<EvalData>({
+      action: 'eval',
+      expression:
+        "(() => { const el = document.querySelector('playpilot-cursor'); return el ? el.getAttribute('aria-hidden') + '|' + getComputedStyle(el).pointerEvents : null; })()",
+    });
+    expect(overlay.result).toBe('true|none');
+
+    const snap = await sendCommand<SnapshotData>({ action: 'snapshot' });
+    expect(snap.elements.map((e) => e.tag)).toEqual(['button']);
+
+    const plain = await sendCommand<ScreenshotData>({ action: 'screenshot' });
+    expect(plain.marked).toBeUndefined();
+
+    const marked = await sendCommand<ScreenshotData>({ action: 'screenshot', mark: true, fullPage: true });
+    expect(marked.marked).toBe(true);
+    await expect(fs.stat(marked.path)).resolves.toBeTruthy();
+    const leftover = await sendCommand<EvalData>({
+      action: 'eval',
+      expression: "document.querySelectorAll('playpilot-marker').length",
+    });
+    expect(leftover.result).toBe(0);
+
+    // 換頁後最後互動位置失效，不應標記
+    await sendCommand<OpenData>({ action: 'open', url: 'data:text/html,<title>Next</title><p>next</p>' });
+    const afterNav = await sendCommand<ScreenshotData>({ action: 'screenshot', mark: true });
+    expect(afterNav.marked).toBe(false);
+  }, 30_000);
+
+  it('does not render the fake cursor in headless mode by default but still supports --mark', async () => {
+    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+
+    const status = await sendCommand<StatusData>({ action: 'status' });
+    expect(status.cursor).toBe(false);
+
+    await sendCommand<OpenData>({
+      action: 'open',
+      url: `data:text/html,${encodeURIComponent('<title>T</title><button id="b">B</button>')}`,
+    });
+    await sendCommand({ action: 'click', target: '#b' });
+    const overlay = await sendCommand<EvalData>({
+      action: 'eval',
+      expression: "document.querySelector('playpilot-cursor') === null",
+    });
+    expect(overlay.result).toBe(true);
+
+    const shot = await sendCommand<ScreenshotData>({ action: 'screenshot', mark: true });
+    expect(shot.marked).toBe(true);
+  }, 30_000);
 });

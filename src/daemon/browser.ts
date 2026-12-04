@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright';
 import {
   getAuthDir,
   getAuthFilePath,
@@ -37,6 +37,7 @@ import {
 import { runAssertion } from './assert.js';
 import { launchWithFallback, type BrowserPreference, type BrowserSource } from './browserResolve.js';
 import { EventCollector, extractQueueEventName } from './collector.js';
+import { HIDE_CURSOR_STYLE, trackPointer, withActionMarker, type ActionPoint, type PointerKind } from './cursor.js';
 import { captureSnapshot, resolveLocator } from './snapshot.js';
 
 interface QueuePushMessage {
@@ -163,6 +164,8 @@ export interface LaunchOptions {
   headed: boolean;
   authProfile?: string;
   browser?: BrowserPreference;
+  /** 是否在頁面上顯示假游標動畫（預設與 headed 相同） */
+  cursor?: boolean;
 }
 
 export class BrowserSession {
@@ -170,6 +173,8 @@ export class BrowserSession {
   private context: BrowserContext | null = null;
   private page: Page | null = null;
   private headed = false;
+  private cursorEnabled = false;
+  private lastActionPoint: ActionPoint | null = null;
   private browserSource: BrowserSource = 'bundled';
   private readonly collector = new EventCollector();
   private readonly watchedQueues = new Set<string>();
@@ -277,6 +282,7 @@ export class BrowserSession {
     }
     const page = await this.context.newPage();
     this.page = page;
+    this.lastActionPoint = null;
     this.collector.clearAll();
     this.collector.attach(page);
 
@@ -322,6 +328,7 @@ export class BrowserSession {
       storageStatePath = candidate;
     }
     this.headed = options.headed;
+    this.cursorEnabled = options.cursor ?? options.headed;
     const headless = !options.headed;
     const resolved = await launchWithFallback(options.browser ?? 'auto', (source) =>
       source === 'bundled' ? chromium.launch({ headless }) : chromium.launch({ headless, channel: source }),
@@ -366,8 +373,22 @@ export class BrowserSession {
     };
   }
 
+  /** 需指向元素的動作：先記錄位置（並在啟用時播放假游標），再執行真正的動作 */
+  private async withPointerAction(
+    target: string,
+    kind: PointerKind,
+    act: (locator: Locator) => Promise<void>,
+  ): Promise<ActionResultData> {
+    return this.withActionSummary(async (page) => {
+      const locator = await resolveLocator(page, target);
+      this.lastActionPoint = await trackPointer(page, locator, kind, this.cursorEnabled);
+      await act(locator);
+    });
+  }
+
   async open(url: string, waitUntil: WaitUntilState = 'load'): Promise<OpenData> {
     const page = this.ensurePage();
+    this.lastActionPoint = null;
     const before = this.collector.getCounts();
     this.allowExplicitNavigation = true;
     let response;
@@ -392,38 +413,25 @@ export class BrowserSession {
   }
 
   async click(target: string): Promise<ActionResultData> {
-    return this.withActionSummary(async (page) => {
-      const locator = await resolveLocator(page, target);
-      await locator.click({ timeout: 15_000 });
-    });
+    return this.withPointerAction(target, 'click', (locator) => locator.click({ timeout: 15_000 }));
   }
 
   async fill(target: string, value: string): Promise<ActionResultData> {
-    return this.withActionSummary(async (page) => {
-      const locator = await resolveLocator(page, target);
-      await locator.fill(value, { timeout: 15_000 });
-    });
+    return this.withPointerAction(target, 'click', (locator) => locator.fill(value, { timeout: 15_000 }));
   }
 
   async select(target: string, value: string, byLabel = false): Promise<ActionResultData> {
-    return this.withActionSummary(async (page) => {
-      const locator = await resolveLocator(page, target);
+    return this.withPointerAction(target, 'click', async (locator) => {
       await locator.selectOption(byLabel ? { label: value } : value, { timeout: 15_000 });
     });
   }
 
   async setChecked(target: string, checked: boolean): Promise<ActionResultData> {
-    return this.withActionSummary(async (page) => {
-      const locator = await resolveLocator(page, target);
-      await locator.setChecked(checked, { timeout: 15_000 });
-    });
+    return this.withPointerAction(target, 'click', (locator) => locator.setChecked(checked, { timeout: 15_000 }));
   }
 
   async hover(target: string): Promise<ActionResultData> {
-    return this.withActionSummary(async (page) => {
-      const locator = await resolveLocator(page, target);
-      await locator.hover({ timeout: 15_000 });
-    });
+    return this.withPointerAction(target, 'move', (locator) => locator.hover({ timeout: 15_000 }));
   }
 
   async upload(target: string, files: string[]): Promise<ActionResultData> {
@@ -489,7 +497,7 @@ export class BrowserSession {
     return { result };
   }
 
-  async screenshot(targetPath?: string, fullPage = false): Promise<ScreenshotData> {
+  async screenshot(targetPath?: string, fullPage = false, mark = false): Promise<ScreenshotData> {
     const page = this.ensurePage();
     let outputPath: string;
     if (targetPath) {
@@ -501,12 +509,17 @@ export class BrowserSession {
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       outputPath = path.join(dir, `shot-${stamp}.png`);
     }
-    await page.screenshot({ path: outputPath, fullPage });
-    return {
-      path: outputPath,
-      url: page.url(),
-      fullPage,
+    const capture = async (): Promise<void> => {
+      await page.screenshot({ path: outputPath, fullPage, style: HIDE_CURSOR_STYLE });
     };
+    const data: ScreenshotData = { path: outputPath, url: page.url(), fullPage };
+    if (mark) {
+      const { marked } = await withActionMarker(page, this.lastActionPoint, capture);
+      data.marked = marked;
+    } else {
+      await capture();
+    }
+    return data;
   }
 
   async authSave(name: string): Promise<AuthSaveData> {
@@ -625,6 +638,7 @@ export class BrowserSession {
       running: true,
       pid: process.pid,
       headed: this.headed,
+      cursor: this.cursorEnabled,
       browser: this.browserSource,
       url: page.url(),
       title: await page.title(),
