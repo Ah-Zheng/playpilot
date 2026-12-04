@@ -2,21 +2,52 @@
 
 以 Playwright 為核心的輕量本機瀏覽器控制與網頁檢測 CLI，專為無 MCP / `claude-in-chrome` 環境下的開發者與 AI Agent 設計。
 
-## 環境需求
+## 安裝（一般使用者）
 
-- Node.js 26+（LTS，專案內附 `.nvmrc`）
-- `pnpm`
+只支援 macOS，不需要原始碼，也不需要自己裝 Node。
 
-## 安裝方式
+> Skill 只是給 AI 看的使用說明，實際操作瀏覽器的是 `playpilot` CLI，所以兩個都要裝。下面任一種方式都會一起裝好。
 
-PlayPilot 有兩種安裝方式：
+**方式一：一鍵安裝（推薦）**
 
-- **可攜包（建議給一般使用者）**：內附 Node runtime，不需要 Node、pnpm 或原始碼，見下方「[macOS 可攜包](#macos-可攜包)」。
-- **原始碼安裝（開發者）**：見下方「快速開始」。
+```bash
+curl -fsSL <發佈網址>/get-playpilot.sh | bash          # 從網址安裝
+bash /Volumes/<共用資料夾>/playpilot/get-playpilot.sh  # 從共用資料夾安裝
+```
 
-## 快速開始
+腳本會自動判斷 CPU 架構並驗證檔案完整性。要內附瀏覽器的完整版就加 `--full`。
 
-clone 專案後直接執行一鍵安裝腳本（會自動切換 `.nvmrc` 的 Node 26、安裝套件與 Chromium、編譯、在 `~/.local/bin` 建立 `playpilot` / `pp` 啟動腳本，並軟連結 Skill 到 `~/.claude/skills/playpilot`）：
+**方式二：手動安裝**
+
+M 系列晶片選 `arm64`，Intel 選 `x64`（左上角  →「關於這台 Mac」可查）：
+
+```bash
+tar xzf playpilot-<version>-darwin-arm64-lite.tar.gz
+./playpilot-<version>-darwin-arm64-lite/install.sh
+playpilot doctor
+```
+
+**lite 還是 full**
+
+| 版本 | 瀏覽器 | 適合 |
+|---|---|---|
+| `lite`（預設） | 用電腦上已有的 Chrome 或 Edge | 大多數人 |
+| `full` | 內附 Chromium | 沒裝 Chrome，或要離線使用 |
+
+lite 版如果找不到 Chrome 或 Edge，執行 `playpilot install-browser` 下載瀏覽器。
+
+**裝完之後**
+
+- 確認 `~/.local/bin` 在 `PATH` 裡，再執行 `playpilot doctor` 檢查環境。
+- **重開 Claude Code**，Skill 才會載入（已自動連結到 `~/.claude/skills/playpilot`）。
+- 使用其他 AI 工具時，把 `~/.local/share/playpilot/current/app/skills/playpilot/SKILL.md` 放到該工具讀取 Skill 的位置。
+- 移除：`~/.local/share/playpilot/current/install.sh --uninstall`（會保留 `~/.playpilot` 內的登入態）。
+
+更多細節見「[macOS 可攜包](#macos-可攜包)」。
+
+## 快速開始（開發者，從原始碼安裝）
+
+需要 Node.js 26+（專案內附 `.nvmrc`）與 `pnpm`。clone 專案後直接執行一鍵安裝腳本（會自動切換 `.nvmrc` 的 Node 26、安裝套件與 Chromium、編譯、在 `~/.local/bin` 建立 `playpilot` / `pp` 啟動腳本，並軟連結 Skill 到 `~/.claude/skills/playpilot`）：
 
 ```bash
 ./scripts/setup.sh
