@@ -141,6 +141,33 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
 2. 沒有可用瀏覽器時，請使用者執行 `playpilot install-browser` 下載 Chromium，或在已安裝 Google Chrome 的環境改用 `playpilot start --browser chrome`。
 3. 瀏覽器來源可用 `--browser auto|bundled|chrome|msedge` 或環境變數 `PLAYPILOT_BROWSER` 指定；預設 `auto` 會依序嘗試 bundled → chrome → msedge。
 
+## 在 Claude Code 沙箱中使用
+
+macOS 上 Claude Code 的 Bash 沙箱（Seatbelt）會讓 Chromium 直接崩潰，這時在沙箱內一定跑不起來：
+- 系統 Chrome：讀取 `hw.model` sysctl 被擋，回報 `FATAL:base/mac/mac_util.mm ... Operation not permitted`
+- 內附 headless shell：無法註冊 mach port，回報 `MachPortRendezvousServer: Permission denied`
+
+調整沙箱的檔案或網路權限都解決不了，必須把 playpilot 排除在沙箱外。
+
+1. **請使用者設定**：在 Claude Code 的 `settings.json` 加入下列設定。設定檔受保護，Agent 不可自行修改：
+   ```json
+   "sandbox": {
+     "excludedCommands": ["playpilot *", "pp *"]
+   }
+   ```
+   被排除的指令會在沙箱外執行，Daemon 與瀏覽器也不受沙箱保護；要不要這樣做，由使用者決定。
+2. **每次只呼叫一個 playpilot 指令**：用 `;`、`&&`、`|` 串接的複合指令對不到 `excludedCommands`，仍會在沙箱內執行而失敗。也不要在前面加 `cd`，或在後面接 `2>&1 | head` 之類的處理：
+   ```bash
+   # ✅ 每個指令分開呼叫
+   playpilot open <url>
+   playpilot snapshot -i
+
+   # ❌ 會落回沙箱內執行
+   playpilot open <url> && playpilot snapshot -i
+   playpilot open <url> 2>&1 | head
+   ```
+3. **怎麼判斷是不是被沙箱擋**：daemon 啟動失敗，而且錯誤訊息出現 `Operation not permitted`、`ProcessSingleton`、`Failed to bind()` 或 `Permission denied (1100)`，大多是指令仍在沙箱內執行。先確認上面兩點，不要嘗試改程式或改瀏覽器參數繞過。
+
 ## 安全與輸出原則（省 Token）
 
 - 驗收優先用 `assert` 與 `check`（只回 PASS／FAIL 摘要），其次 `snapshot -i --scope/--viewport`，最後才截圖。
