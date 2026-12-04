@@ -156,17 +156,16 @@ macOS 上 Claude Code 的 Bash 沙箱（Seatbelt）會讓 Chromium 直接崩潰�
    }
    ```
    被排除的指令會在沙箱外執行，Daemon 與瀏覽器也不受沙箱保護；要不要這樣做，由使用者決定。
-2. **每次只呼叫一個 playpilot 指令**：用 `;`、`&&`、`|` 串接的複合指令對不到 `excludedCommands`，仍會在沙箱內執行而失敗。也不要在前面加 `cd`，或在後面接 `2>&1 | head` 之類的處理：
+2. **串接時每一段都必須符合 `excludedCommands`**：沙箱套用在整個 Bash 呼叫上，用 `&&`、`;`、`|` 串接時，只要有任何一段不在清單內，整串都會留在沙箱內執行而失敗。常見的例子有 `head`、`tail`、`cd`、`> file`、`$(...)`。playpilot 本身的輸出已經很精簡，不需要再接 pipe 截斷：
    ```bash
-   # ✅ 每個指令分開呼叫
-   playpilot open <url>
-   playpilot snapshot -i
-
-   # ❌ 會落回沙箱內執行
+   # ✅ 每一段都是 playpilot
    playpilot open <url> && playpilot snapshot -i
+
+   # ❌ head／cd 不在清單內，整串會落回沙箱
    playpilot open <url> 2>&1 | head
+   cd somewhere && playpilot snapshot -i
    ```
-3. **怎麼判斷是不是被沙箱擋**：daemon 啟動失敗，而且錯誤訊息出現 `Operation not permitted`、`ProcessSingleton`、`Failed to bind()` 或 `Permission denied (1100)`，大多是指令仍在沙箱內執行。先確認上面兩點，不要嘗試改程式或改瀏覽器參數繞過。
+3. **怎麼判斷是不是被沙箱擋**：daemon 啟動失敗，而且錯誤訊息出現 `Operation not permitted`、`ProcessSingleton`、`Failed to bind()` 或 `Permission denied (1100)`，大多是指令仍在沙箱內執行。請先確認上面兩點，不要嘗試改程式或改瀏覽器參數繞過。
 
 ## 安全與輸出原則（省 Token）
 
