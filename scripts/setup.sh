@@ -33,9 +33,29 @@ pnpm install
 echo "==> [4/6] 安裝 Playwright Chromium"
 pnpm exec playwright install chromium
 
-echo "==> [5/6] 編譯並全域連結 playpilot / pp"
+echo "==> [5/6] 編譯並安裝 playpilot / pp 啟動腳本"
 pnpm build
-npm link
+
+# 啟動腳本寫死 Node 26 的絕對路徑，切換 nvm 版本後指令仍可用且固定以 Node 26 執行
+NODE_BIN="$(command -v node)"
+BIN_DIR="${PLAYPILOT_BIN_DIR:-$HOME/.local/bin}"
+mkdir -p "$BIN_DIR"
+for name in playpilot pp; do
+  cat > "$BIN_DIR/$name" <<EOF
+#!/usr/bin/env bash
+exec "$NODE_BIN" "$ROOT_DIR/dist/cli.js" "\$@"
+EOF
+  chmod +x "$BIN_DIR/$name"
+  echo "    已建立: ${BIN_DIR}/${name}（使用 ${NODE_BIN}）"
+done
+
+case ":$PATH:" in
+  *":$BIN_DIR:"*) ;;
+  *)
+    echo "    注意: $BIN_DIR 不在 PATH 中，請在 ~/.zshrc 加入："
+    echo "      export PATH=\"$BIN_DIR:\$PATH\""
+    ;;
+esac
 
 echo "==> [6/6] 連結配套 Skill"
 link_skill() {
@@ -53,5 +73,5 @@ if [ "${PLAYPILOT_SKIP_SKILL_LINK:-0}" != "1" ]; then
 fi
 
 echo ""
-echo "PlayPilot 安裝完成！版本: $(playpilot --version)"
+echo "PlayPilot 安裝完成！版本: $("$BIN_DIR/playpilot" --version)"
 echo "試跑看看: playpilot open https://example.com && playpilot check && playpilot stop"

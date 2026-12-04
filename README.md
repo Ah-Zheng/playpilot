@@ -9,11 +9,13 @@
 
 ## 快速開始
 
-clone 專案後直接執行一鍵安裝腳本（會自動切換 `.nvmrc` 的 Node 26、安裝套件與 Chromium、編譯、`npm link`，並軟連結 Skill 到 `~/.claude/skills/playpilot`）：
+clone 專案後直接執行一鍵安裝腳本（會自動切換 `.nvmrc` 的 Node 26、安裝套件與 Chromium、編譯、在 `~/.local/bin` 建立 `playpilot` / `pp` 啟動腳本，並軟連結 Skill 到 `~/.claude/skills/playpilot`）：
 
 ```bash
 ./scripts/setup.sh
 ```
+
+啟動腳本寫死安裝當下 Node 26 的絕對路徑，之後用 nvm 切到其他 Node 版本，`playpilot` 仍可使用且固定以 Node 26 執行。請確認 `~/.local/bin` 在 `PATH` 中；可用 `PLAYPILOT_BIN_DIR=<目錄>` 改放其他位置。
 
 若想略過自動連結 Skill，可執行 `PLAYPILOT_SKIP_SKILL_LINK=1 ./scripts/setup.sh`。
 
@@ -24,7 +26,7 @@ nvm use
 pnpm install
 pnpm exec playwright install chromium
 pnpm build
-npm link
+npm link   # 只在目前的 Node 版本下可用；要跨版本使用請改跑 setup.sh
 ```
 
 ## 常用指令
