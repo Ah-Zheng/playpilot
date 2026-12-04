@@ -45,7 +45,25 @@ npm link   # 只在目前的 Node 版本下可用；要跨版本使用請改跑 
 | full | Node runtime + PlayPilot + Chromium | 內附 Chromium，離線可用 |
 | lite（檔名帶 `-lite`） | Node runtime + PlayPilot | 使用系統 Google Chrome / Edge；沒有時執行 `playpilot install-browser` 下載至 `~/.playpilot/browsers` |
 
-### 安裝
+### 一鍵安裝
+
+`get-playpilot.sh` 會自動判斷 CPU 架構、下載對應的包、驗證 SHA256 後執行 `install.sh`。來源可以是任何 HTTP(S) 靜態檔案伺服器，也可以是共用資料夾，只要把 `release/` 內的檔案整包放上去即可。
+
+```bash
+# 從 HTTP(S) 安裝（打包時有設定 PLAYPILOT_DIST_URL 就不用帶 --from）
+curl -fsSL <發佈網址>/get-playpilot.sh | bash
+curl -fsSL <發佈網址>/get-playpilot.sh | bash -s -- --from <發佈網址> --full
+
+# 從共用資料夾安裝（自動以腳本所在目錄為來源）
+bash /Volumes/<共用資料夾>/playpilot/get-playpilot.sh
+
+# 移除
+bash get-playpilot.sh --uninstall
+```
+
+參數：`--from <網址|目錄>`、`--full` / `--lite`（預設 lite）、`--version <x.y.z>`（預設讀取來源的 `LATEST`），也可以改用環境變數 `PLAYPILOT_DIST_URL`、`PLAYPILOT_VARIANT`、`PLAYPILOT_VERSION` 設定。
+
+### 手動安裝
 
 ```bash
 tar xzf playpilot-<version>-darwin-arm64.tar.gz
@@ -68,7 +86,7 @@ pnpm package:macos                                  # 產出 arm64 / x64 × full
 pnpm package:macos -- --arch arm64 --variant lite   # 只產出指定組合
 ```
 
-產出位於 `release/`（含 `.sha256`）。需要 Node 26+、pnpm，以及可連線至 `nodejs.org` 與 Playwright CDN 的網路。內附的 Node 預設為目前 `node` 的版本，可用 `PLAYPILOT_NODE_VERSION` 指定。
+產出位於 `release/`（含 `.sha256`、一鍵安裝用的 `get-playpilot.sh` 與 `LATEST`）。打包時設定 `PLAYPILOT_DIST_URL=<發佈網址>`，就會把網址寫入 `get-playpilot.sh` 作為預設來源；網址只會寫進產出檔，不要提交到版控。需要 Node 26+、pnpm，以及可連線至 `nodejs.org` 與 Playwright CDN 的網路。內附的 Node 預設為目前 `node` 的版本，可用 `PLAYPILOT_NODE_VERSION` 指定。
 
 簽章與公證需加入 Apple Developer Program，並在鑰匙圈安裝 **Developer ID Application** 憑證：
 

@@ -10,8 +10,10 @@
 #   PLAYPILOT_SIGN_IDENTITY    codesign 身分，例如 "Developer ID Application: Name (TEAMID)"；未設定則不簽章
 #   PLAYPILOT_NOTARY_PROFILE   notarytool keychain profile 名稱（xcrun notarytool store-credentials 建立）；
 #                              未設定則不送公證，須搭配 PLAYPILOT_SIGN_IDENTITY
+#   PLAYPILOT_DIST_URL         發佈網址，寫入 get-playpilot.sh 作為預設下載來源（勿提交至版控）
 #
-# 產出：release/playpilot-<version>-darwin-<arch>[-lite].tar.gz 與對應 .sha256
+# 產出：release/playpilot-<version>-darwin-<arch>[-lite].tar.gz 與對應 .sha256，
+#       以及一鍵安裝用的 release/get-playpilot.sh、release/LATEST
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,7 +31,7 @@ while [ $# -gt 0 ]; do
     --variant) VARIANTS+=("$2"); shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     --) shift ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "錯誤: 未知參數 $1" >&2; exit 1 ;;
   esac
 done
@@ -233,6 +235,15 @@ for arch in "${ARCHES[@]}"; do
     assemble "$arch" "$variant"
   done
 done
+
+echo "==> [4] 產生一鍵安裝腳本"
+printf '%s\n' "$VERSION" > "$OUT_DIR/LATEST"
+# 以 ENVIRON 傳值避免 awk -v 解讀跳脫字元；%q 確保網址寫入後仍是合法的 shell 字串
+DIST_URL_LINE="DEFAULT_DIST_URL=$(printf '%q' "${PLAYPILOT_DIST_URL:-}")" \
+  awk '/# @@DIST_URL@@$/ { print ENVIRON["DIST_URL_LINE"]; next } { print }' \
+  "$ROOT_DIR/packaging/macos/get-playpilot.sh" > "$OUT_DIR/get-playpilot.sh"
+chmod +x "$OUT_DIR/get-playpilot.sh"
+echo "    產出: $OUT_DIR/get-playpilot.sh、$OUT_DIR/LATEST（預設來源: ${PLAYPILOT_DIST_URL:-未設定}）"
 
 echo ""
 echo "完成，產出位於 $OUT_DIR"
