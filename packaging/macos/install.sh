@@ -106,7 +106,7 @@ install() {
   mkdir -p "$BIN_DIR"
   for cmd in playpilot pp; do
     if [ -e "$BIN_DIR/$cmd" ] && [ ! -L "$BIN_DIR/$cmd" ]; then
-      echo "    取代既有指令: $BIN_DIR/$cmd（原為 scripts/setup.sh 產生的啟動腳本）"
+      echo "    取代既有指令: $BIN_DIR/${cmd}（原為 scripts/setup.sh 產生的啟動腳本）"
     fi
     ln -sfn "$INSTALL_ROOT/current/bin/playpilot" "$BIN_DIR/$cmd"
   done

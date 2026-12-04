@@ -52,12 +52,12 @@ fi
 NODE_VERSION="${PLAYPILOT_NODE_VERSION:-$(node -p process.version)}"
 [[ "$NODE_VERSION" != v* ]] && NODE_VERSION="v$NODE_VERSION"
 if [ "$(echo "$NODE_VERSION" | sed -E 's/^v([0-9]+).*/\1/')" -lt 26 ]; then
-  echo "錯誤: 內附 Node 版本須 >= 26，目前為 $NODE_VERSION（可用 PLAYPILOT_NODE_VERSION 指定）" >&2
+  echo "錯誤: 內附 Node 版本須 >= 26，目前為 ${NODE_VERSION}（可用 PLAYPILOT_NODE_VERSION 指定）" >&2
   exit 1
 fi
 VERSION="$(node -p "require('$ROOT_DIR/package.json').version")"
 
-echo "==> PlayPilot $VERSION，Node $NODE_VERSION，架構: ${ARCHES[*]}，版本: ${VARIANTS[*]}"
+echo "==> PlayPilot ${VERSION}，Node ${NODE_VERSION}，架構: ${ARCHES[*]}，版本: ${VARIANTS[*]}"
 echo "    簽章: ${SIGN_ID:-（不簽章）}；公證: ${NOTARY_PROFILE:-（不公證）}"
 mkdir -p "$CACHE_DIR" "$OUT_DIR"
 
@@ -114,7 +114,7 @@ fetch_browsers() {
   fi
   local platform="mac15"
   [ "$arch" = "arm64" ] && platform="mac15-arm64"
-  echo "    下載 Chromium（$platform）"
+  echo "    下載 Chromium（${platform}）"
   rm -rf "$dest"
   PLAYWRIGHT_BROWSERS_PATH="$dest" PLAYWRIGHT_HOST_PLATFORM_OVERRIDE="$platform" \
     node "$APP_STAGE/node_modules/playwright/cli.js" install chromium
