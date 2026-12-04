@@ -1,9 +1,12 @@
 #!/usr/bin/env node
+import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Command } from 'commander';
 import { ensureDaemon, isDaemonRunning, sendCommand } from './client.js';
+import { BROWSER_PREFERENCES, parseBrowserPreference, type BrowserPreference } from './daemon/browserResolve.js';
 import { formatSnapshotText } from './daemon/snapshot.js';
+import { formatDoctorText, getBrowsersPath, getPlayPilotVersion, getPlaywrightCliPath, runDoctor } from './doctor.js';
 import { executeTestScript, formatRunReportText } from './runner/executor.js';
 import { parseTestScript } from './runner/schema.js';
 import {
@@ -40,7 +43,7 @@ const program = new Command();
 program
   .name('playpilot')
   .description('輕量 Playwright 本機瀏覽器控制與網頁檢測 CLI')
-  .version('0.1.0');
+  .version(getPlayPilotVersion());
 
 function printJson(data: unknown): void {
   process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
@@ -116,19 +119,23 @@ program
   .option('--headed', '以有視窗模式啟動（適合手動登入或除錯）', false)
   .option('--idle-minutes <minutes>', '無操作自動關閉分鐘數（0 表示不自動關閉）', '15')
   .option('--auth <name>', '啟動時自動載入已儲存的登入態')
+  .option('--browser <source>', `瀏覽器來源：${BROWSER_PREFERENCES.join(' | ')}（預設讀 PLAYPILOT_BROWSER，否則 auto）`)
   .option('--json', '以 JSON 格式輸出', false)
-  .action(async (opts: { headed: boolean; idleMinutes: string; auth?: string; json: boolean }) => {
+  .action(async (opts: { headed: boolean; idleMinutes: string; auth?: string; browser?: string; json: boolean }) => {
     try {
       const idleMinutes = Number(opts.idleMinutes);
       if (Number.isNaN(idleMinutes) || idleMinutes < 0) {
         throw new Error('--idle-minutes 必須為大於等於 0 的數字');
       }
-      const startOpts: { headed: boolean; idleMinutes: number; authProfile?: string } = {
+      const startOpts: { headed: boolean; idleMinutes: number; authProfile?: string; browser?: BrowserPreference } = {
         headed: opts.headed,
         idleMinutes,
       };
       if (opts.auth !== undefined) {
         startOpts.authProfile = opts.auth;
+      }
+      if (opts.browser !== undefined) {
+        startOpts.browser = parseBrowserPreference(opts.browser);
       }
       const { started } = await ensureDaemon(startOpts);
       const status = await sendCommand<StatusData>({ action: 'status' });
@@ -191,7 +198,7 @@ program
         const vp = status.viewport ? `${status.viewport.width}x${status.viewport.height}` : 'unknown';
         process.stdout.write(
           [
-            `狀態: 執行中 (PID: ${status.pid}, mode: ${status.headed ? 'headed' : 'headless'})`,
+            `狀態: 執行中 (PID: ${status.pid}, mode: ${status.headed ? 'headed' : 'headless'}, browser: ${status.browser})`,
             `URL: ${status.url}`,
             `標題: ${status.title || '(無)'}`,
             `Viewport: ${vp}`,
@@ -978,6 +985,49 @@ program
       }
     },
   );
+
+program
+  .command('doctor')
+  .description('檢查執行環境：Node、瀏覽器來源、狀態目錄與 daemon')
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (opts: { json: boolean }) => {
+    try {
+      const report = await runDoctor();
+      if (opts.json) {
+        printJson(report);
+      } else {
+        process.stdout.write(`${formatDoctorText(report)}\n`);
+      }
+      if (!report.ok) {
+        process.exitCode = 1;
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+program
+  .command('install-browser')
+  .description('下載 PlayPilot 使用的 Playwright Chromium（安裝至目前的瀏覽器目錄）')
+  .option('--force', '即使已安裝也重新下載', false)
+  .action(async (opts: { force: boolean }) => {
+    try {
+      process.stdout.write(`安裝目錄: ${getBrowsersPath()}\n`);
+      const args = [getPlaywrightCliPath(), 'install', 'chromium'];
+      if (opts.force) args.push('--force');
+      const code = await new Promise<number>((resolve, reject) => {
+        const child = spawn(process.execPath, args, { stdio: 'inherit', env: process.env });
+        child.once('error', reject);
+        child.once('exit', (exitCode) => resolve(exitCode ?? 1));
+      });
+      if (code !== 0) {
+        throw new Error(`Chromium 安裝失敗（exit code ${code}），請確認網路連線後重試`);
+      }
+      process.stdout.write('Chromium 安裝完成，可執行 playpilot doctor 確認\n');
+    } catch (err) {
+      handleError(err);
+    }
+  });
 
 const authCmd = program.command('auth').description('管理瀏覽器登入態（storageState）');
 

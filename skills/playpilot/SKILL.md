@@ -131,6 +131,14 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
    ```
 4. 之後即可直接無頭載入：`playpilot start --auth <profile>` 或 `playpilot auth load <profile>`。
 
+## 環境問題排查
+
+`start` 或 `open` 回報找不到瀏覽器、daemon 啟動失敗時：
+
+1. 執行 `playpilot doctor`（或加 `--json`）檢查 Node、瀏覽器來源、狀態目錄與 daemon；有 `[FAIL]` 時 exit code 非 0。
+2. 沒有可用瀏覽器時，請使用者執行 `playpilot install-browser` 下載 Chromium，或在已安裝 Google Chrome 的環境改用 `playpilot start --browser chrome`。
+3. 瀏覽器來源可用 `--browser auto|bundled|chrome|msedge` 或環境變數 `PLAYPILOT_BROWSER` 指定；預設 `auto` 會依序嘗試 bundled → chrome → msedge。
+
 ## 安全與輸出原則
 
 - 優先使用 `snapshot -i` 與 `check`，避免用 `eval` 傾倒整份 `document.documentElement.outerHTML`。

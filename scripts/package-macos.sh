@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+# 產生 macOS 可攜包（內附 Node runtime，可選內附 Chromium），可簽章並送 Apple 公證。
+#
+# 用法：
+#   bash scripts/package-macos.sh [--arch arm64|x64]... [--variant full|lite]... [--skip-build]
+#   未指定 --arch / --variant 時產出全部組合（arm64、x64 × full、lite）。
+#
+# 環境變數：
+#   PLAYPILOT_NODE_VERSION     內附的 Node 版本（預設為目前 node 的版本，須 >= 26）
+#   PLAYPILOT_SIGN_IDENTITY    codesign 身分，例如 "Developer ID Application: Name (TEAMID)"；未設定則不簽章
+#   PLAYPILOT_NOTARY_PROFILE   notarytool keychain profile 名稱（xcrun notarytool store-credentials 建立）；
+#                              未設定則不送公證，須搭配 PLAYPILOT_SIGN_IDENTITY
+#
+# 產出：release/playpilot-<version>-darwin-<arch>[-lite].tar.gz 與對應 .sha256
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BUILD_DIR="$ROOT_DIR/build"
+CACHE_DIR="$BUILD_DIR/cache"
+OUT_DIR="$ROOT_DIR/release"
+APP_STAGE="$BUILD_DIR/app"
+
+ARCHES=()
+VARIANTS=()
+SKIP_BUILD=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --arch) ARCHES+=("$2"); shift 2 ;;
+    --variant) VARIANTS+=("$2"); shift 2 ;;
+    --skip-build) SKIP_BUILD=1; shift ;;
+    --) shift ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    *) echo "錯誤: 未知參數 $1" >&2; exit 1 ;;
+  esac
+done
+[ ${#ARCHES[@]} -eq 0 ] && ARCHES=(arm64 x64)
+[ ${#VARIANTS[@]} -eq 0 ] && VARIANTS=(full lite)
+for a in "${ARCHES[@]}"; do
+  case "$a" in arm64|x64) ;; *) echo "錯誤: --arch 只支援 arm64 | x64" >&2; exit 1 ;; esac
+done
+for v in "${VARIANTS[@]}"; do
+  case "$v" in full|lite) ;; *) echo "錯誤: --variant 只支援 full | lite" >&2; exit 1 ;; esac
+done
+
+SIGN_ID="${PLAYPILOT_SIGN_IDENTITY:-}"
+NOTARY_PROFILE="${PLAYPILOT_NOTARY_PROFILE:-}"
+if [ -n "$NOTARY_PROFILE" ] && [ -z "$SIGN_ID" ]; then
+  echo "錯誤: 公證需要先簽章，請同時設定 PLAYPILOT_SIGN_IDENTITY" >&2
+  exit 1
+fi
+
+NODE_VERSION="${PLAYPILOT_NODE_VERSION:-$(node -p process.version)}"
+[[ "$NODE_VERSION" != v* ]] && NODE_VERSION="v$NODE_VERSION"
+if [ "$(echo "$NODE_VERSION" | sed -E 's/^v([0-9]+).*/\1/')" -lt 26 ]; then
+  echo "錯誤: 內附 Node 版本須 >= 26，目前為 $NODE_VERSION（可用 PLAYPILOT_NODE_VERSION 指定）" >&2
+  exit 1
+fi
+VERSION="$(node -p "require('$ROOT_DIR/package.json').version")"
+
+echo "==> PlayPilot $VERSION，Node $NODE_VERSION，架構: ${ARCHES[*]}，版本: ${VARIANTS[*]}"
+echo "    簽章: ${SIGN_ID:-（不簽章）}；公證: ${NOTARY_PROFILE:-（不公證）}"
+mkdir -p "$CACHE_DIR" "$OUT_DIR"
+
+# ---------- 1. 編譯並準備共用的 app 目錄（dist + 正式相依） ----------
+stage_app() {
+  echo "==> [1] 準備 app 目錄"
+  if [ "$SKIP_BUILD" != "1" ]; then
+    (cd "$ROOT_DIR" && pnpm build)
+  fi
+  rm -rf "$APP_STAGE"
+  mkdir -p "$APP_STAGE"
+  rsync -a --exclude '*.map' --exclude '*.d.ts' "$ROOT_DIR/dist/" "$APP_STAGE/dist/"
+  rsync -a "$ROOT_DIR/skills/" "$APP_STAGE/skills/"
+  cp "$ROOT_DIR/package.json" "$ROOT_DIR/pnpm-lock.yaml" "$ROOT_DIR/pnpm-workspace.yaml" "$APP_STAGE/"
+  # hoisted：產生扁平、無 pnpm 軟連結的 node_modules，方便搬移與簽章
+  (cd "$APP_STAGE" && pnpm install --prod --frozen-lockfile --ignore-scripts \
+    --config.node-linker=hoisted --config.confirmModulesPurge=false)
+  rm -f "$APP_STAGE/pnpm-lock.yaml" "$APP_STAGE/pnpm-workspace.yaml" "$APP_STAGE/node_modules/.modules.yaml"
+}
+
+# ---------- 2. 下載並驗證 Node runtime ----------
+fetch_node() {
+  local arch="$1"
+  local name="node-$NODE_VERSION-darwin-$arch"
+  local dest="$CACHE_DIR/$name"
+  if [ -x "$dest/bin/node" ]; then
+    return
+  fi
+  echo "    下載 $name"
+  local base="https://nodejs.org/dist/$NODE_VERSION"
+  local tmp="$CACHE_DIR/$name.tar.gz"
+  curl -fsSL "$base/SHASUMS256.txt" -o "$CACHE_DIR/SHASUMS256-$NODE_VERSION.txt"
+  curl -fsSL "$base/$name.tar.gz" -o "$tmp"
+  local expected actual
+  expected="$(grep " $name.tar.gz\$" "$CACHE_DIR/SHASUMS256-$NODE_VERSION.txt" | awk '{print $1}')"
+  actual="$(shasum -a 256 "$tmp" | awk '{print $1}')"
+  if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+    echo "錯誤: $name.tar.gz SHA256 驗證失敗" >&2
+    rm -f "$tmp"
+    exit 1
+  fi
+  rm -rf "$dest"
+  tar -xzf "$tmp" -C "$CACHE_DIR" "$name/bin/node" "$name/LICENSE"
+  rm -f "$tmp"
+}
+
+# ---------- 3. 下載指定架構的 Chromium（full 版用） ----------
+fetch_browsers() {
+  local arch="$1"
+  local dest="$CACHE_DIR/browsers-$arch"
+  local marker="$dest/.playwright-$(node -p "require('$APP_STAGE/node_modules/playwright/package.json').version")"
+  if [ -f "$marker" ]; then
+    return
+  fi
+  local platform="mac15"
+  [ "$arch" = "arm64" ] && platform="mac15-arm64"
+  echo "    下載 Chromium（$platform）"
+  rm -rf "$dest"
+  PLAYWRIGHT_BROWSERS_PATH="$dest" PLAYWRIGHT_HOST_PLATFORM_OVERRIDE="$platform" \
+    node "$APP_STAGE/node_modules/playwright/cli.js" install chromium
+  touch "$marker"
+}
+
+# ---------- 4. 簽章（由內而外：先個別 Mach-O，再 .framework / .app bundle） ----------
+codesign_one() {
+  codesign --force --timestamp --options runtime --preserve-metadata=entitlements \
+    --sign "$SIGN_ID" "$1"
+}
+
+sign_package() {
+  local pkg="$1"
+  echo "    簽章 Mach-O 檔案"
+  local f
+  while IFS= read -r f; do
+    codesign_one "$f"
+  # universal binary 會多出 "(for architecture ...)" 子行，需排除
+  done < <(find "$pkg" -type f -print0 | xargs -0 file -h |
+    awk -F': ' '/Mach-O/ && !/\(for architecture / {print $1}' |
+    awk -F/ '{print NF "\t" $0}' | sort -rn | cut -f2-)
+
+  echo "    簽章 bundle"
+  while IFS= read -r f; do
+    codesign_one "$f"
+  done < <(find "$pkg" -type d \( -name '*.app' -o -name '*.framework' \) |
+    awk -F/ '{print NF "\t" $0}' | sort -rn | cut -f2-)
+
+  codesign --verify --strict "$pkg/runtime/node"
+  while IFS= read -r f; do
+    codesign --verify --deep --strict "$f"
+  done < <(find "$pkg" -type d -name '*.app' -not -path '*.app/*')
+  echo "    簽章驗證通過"
+}
+
+notarize_package() {
+  local pkg="$1"
+  local zip="$BUILD_DIR/$(basename "$pkg")-notarize.zip"
+  echo "    送出公證（可能需要數分鐘）"
+  rm -f "$zip"
+  ditto -c -k --keepParent "$pkg" "$zip"
+  local output
+  output="$(xcrun notarytool submit "$zip" --keychain-profile "$NOTARY_PROFILE" --wait 2>&1)" || true
+  echo "$output" | sed 's/^/      /'
+  rm -f "$zip"
+  if ! echo "$output" | grep -q "status: Accepted"; then
+    echo "錯誤: 公證未通過，可用 xcrun notarytool log <submission-id> --keychain-profile $NOTARY_PROFILE 查看原因" >&2
+    exit 1
+  fi
+}
+
+# ---------- 5. 組裝單一可攜包 ----------
+assemble() {
+  local arch="$1" variant="$2"
+  local name="playpilot-$VERSION-darwin-$arch"
+  [ "$variant" = "lite" ] && name="$name-lite"
+  local pkg="$BUILD_DIR/out/$name"
+  echo "==> 組裝 $name"
+
+  rm -rf "$pkg"
+  mkdir -p "$pkg/bin" "$pkg/runtime"
+  local node_dir="$CACHE_DIR/node-$NODE_VERSION-darwin-$arch"
+  cp "$node_dir/bin/node" "$pkg/runtime/node"
+  cp "$node_dir/LICENSE" "$pkg/runtime/NODE_LICENSE"
+  ditto "$APP_STAGE" "$pkg/app"
+  cp "$ROOT_DIR/packaging/macos/launcher.sh" "$pkg/bin/playpilot"
+  ln -s playpilot "$pkg/bin/pp"
+  cp "$ROOT_DIR/packaging/macos/install.sh" "$pkg/install.sh"
+  chmod +x "$pkg/bin/playpilot" "$pkg/install.sh" "$pkg/runtime/node"
+  if [ "$variant" = "full" ]; then
+    ditto "$CACHE_DIR/browsers-$arch" "$pkg/browsers"
+    rm -f "$pkg"/browsers/.playwright-*
+  fi
+
+  local signed=false notarized=false
+  if [ -n "$SIGN_ID" ]; then
+    sign_package "$pkg"
+    signed=true
+    if [ -n "$NOTARY_PROFILE" ]; then
+      notarize_package "$pkg"
+      notarized=true
+    fi
+  fi
+
+  # BUILD_INFO 為純文字、非 Mach-O，在簽章與公證之後寫入不影響簽章
+  cat > "$pkg/BUILD_INFO" <<EOF
+version=$VERSION
+arch=$arch
+variant=$variant
+node=$NODE_VERSION
+signed=$signed
+notarized=$notarized
+EOF
+
+  COPYFILE_DISABLE=1 tar -czf "$OUT_DIR/$name.tar.gz" -C "$BUILD_DIR/out" "$name"
+  (cd "$OUT_DIR" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+  echo "    產出: $OUT_DIR/$name.tar.gz（$(du -h "$OUT_DIR/$name.tar.gz" | cut -f1)）"
+}
+
+stage_app
+echo "==> [2] 準備 runtime 與瀏覽器"
+for arch in "${ARCHES[@]}"; do
+  fetch_node "$arch"
+  for variant in "${VARIANTS[@]}"; do
+    if [ "$variant" = "full" ]; then
+      fetch_browsers "$arch"
+      break
+    fi
+  done
+done
+
+echo "==> [3] 組裝可攜包"
+for arch in "${ARCHES[@]}"; do
+  for variant in "${VARIANTS[@]}"; do
+    assemble "$arch" "$variant"
+  done
+done
+
+echo ""
+echo "完成，產出位於 $OUT_DIR"

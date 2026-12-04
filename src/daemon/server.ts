@@ -3,13 +3,15 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  getDaemonErrorPath,
   getPidPath,
   getSocketPath,
   getStateDir,
   type DaemonRequest,
   type DaemonResponse,
 } from '../protocol.js';
-import { BrowserSession } from './browser.js';
+import { BrowserSession, type LaunchOptions } from './browser.js';
+import { BROWSER_ENV_VAR, parseBrowserPreference, type BrowserPreference } from './browserResolve.js';
 
 const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 
@@ -17,6 +19,7 @@ export interface DaemonOptions {
   headed: boolean;
   idleTimeoutMs?: number;
   authProfile?: string;
+  browser?: BrowserPreference;
 }
 
 export interface RunningDaemon {
@@ -44,9 +47,12 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
   await safeUnlink(socketPath);
 
   const session = new BrowserSession();
-  const launchOpts: { headed: boolean; authProfile?: string } = { headed: options.headed };
+  const launchOpts: LaunchOptions = { headed: options.headed };
   if (options.authProfile !== undefined) {
     launchOpts.authProfile = options.authProfile;
+  }
+  if (options.browser !== undefined) {
+    launchOpts.browser = options.browser;
   }
   await session.launch(launchOpts);
 
@@ -310,7 +316,9 @@ function parseCliArgs(argv: string[]): DaemonOptions {
   }
   const authIdx = argv.indexOf('--auth');
   const authProfile = authIdx !== -1 ? argv[authIdx + 1] : undefined;
-  const opts: DaemonOptions = { headed, idleTimeoutMs };
+  const browserIdx = argv.indexOf('--browser');
+  const browserRaw = browserIdx !== -1 ? argv[browserIdx + 1] : process.env[BROWSER_ENV_VAR];
+  const opts: DaemonOptions = { headed, idleTimeoutMs, browser: parseBrowserPreference(browserRaw) };
   if (authProfile !== undefined) {
     opts.authProfile = authProfile;
   }
@@ -322,8 +330,8 @@ const isDirectExecution =
   path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (isDirectExecution) {
-  const opts = parseCliArgs(process.argv.slice(2));
-  startDaemonServer(opts)
+  Promise.resolve()
+    .then(() => startDaemonServer(parseCliArgs(process.argv.slice(2))))
     .then((daemon) => {
       const handleSignal = (): void => {
         void daemon.shutdown().then(() => process.exit(0));
@@ -334,6 +342,11 @@ if (isDirectExecution) {
     .catch((err: unknown) => {
       const message = err instanceof Error ? err.message : String(err);
       process.stderr.write(`PlayPilot daemon 啟動失敗: ${message}\n`);
-      process.exit(1);
+      // daemon 以 stdio: 'ignore' 背景執行，錯誤寫檔讓 client 能回報給使用者
+      void fs
+        .mkdir(getStateDir(), { recursive: true, mode: 0o700 })
+        .then(() => fs.writeFile(getDaemonErrorPath(), `${message}\n`, { mode: 0o600 }))
+        .catch(() => {})
+        .finally(() => process.exit(1));
     });
 }

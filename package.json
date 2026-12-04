@@ -1,6 +1,6 @@
 {
   "name": "playpilot",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Lightweight Playwright-based local browser control and web inspection CLI for developers and AI agents.",
   "type": "module",
   "engines": {
@@ -22,7 +22,8 @@
     "test:watch": "vitest",
     "start": "node dist/cli.js",
     "prepare": "npm run build",
-    "setup": "bash scripts/setup.sh"
+    "setup": "bash scripts/setup.sh",
+    "package:macos": "bash scripts/package-macos.sh"
   },
   "dependencies": {
     "commander": "^14.0.0",

@@ -34,6 +34,7 @@ import {
   type WatchQueueData,
 } from '../protocol.js';
 import { runAssertion } from './assert.js';
+import { launchWithFallback, type BrowserPreference, type BrowserSource } from './browserResolve.js';
 import { EventCollector, extractQueueEventName } from './collector.js';
 import { captureSnapshot, resolveLocator } from './snapshot.js';
 
@@ -160,6 +161,7 @@ function installQueueHookInPage(queueName: string): void {
 export interface LaunchOptions {
   headed: boolean;
   authProfile?: string;
+  browser?: BrowserPreference;
 }
 
 export class BrowserSession {
@@ -167,6 +169,7 @@ export class BrowserSession {
   private context: BrowserContext | null = null;
   private page: Page | null = null;
   private headed = false;
+  private browserSource: BrowserSource = 'bundled';
   private readonly collector = new EventCollector();
   private readonly watchedQueues = new Set<string>();
   private interceptConfig: InterceptConfig = { navigation: 'off', popup: 'off' };
@@ -318,7 +321,12 @@ export class BrowserSession {
       storageStatePath = candidate;
     }
     this.headed = options.headed;
-    this.browser = await chromium.launch({ headless: !options.headed });
+    const headless = !options.headed;
+    const resolved = await launchWithFallback(options.browser ?? 'auto', (source) =>
+      source === 'bundled' ? chromium.launch({ headless }) : chromium.launch({ headless, channel: source }),
+    );
+    this.browser = resolved.browser;
+    this.browserSource = resolved.source;
     await this.createContextAndPage(storageStatePath);
   }
 
@@ -616,6 +624,7 @@ export class BrowserSession {
       running: true,
       pid: process.pid,
       headed: this.headed,
+      browser: this.browserSource,
       url: page.url(),
       title: await page.title(),
       viewport: page.viewportSize(),

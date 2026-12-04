@@ -7,6 +7,13 @@
 - Node.js 26+（LTS，專案內附 `.nvmrc`）
 - `pnpm`
 
+## 安裝方式
+
+PlayPilot 有兩種安裝方式：
+
+- **可攜包（建議給一般使用者）**：內附 Node runtime，不需要 Node、pnpm 或原始碼，見下方「[macOS 可攜包](#macos-可攜包)」。
+- **原始碼安裝（開發者）**：見下方「快速開始」。
+
 ## 快速開始
 
 clone 專案後直接執行一鍵安裝腳本（會自動切換 `.nvmrc` 的 Node 26、安裝套件與 Chromium、編譯、在 `~/.local/bin` 建立 `playpilot` / `pp` 啟動腳本，並軟連結 Skill 到 `~/.claude/skills/playpilot`）：
@@ -29,6 +36,54 @@ pnpm build
 npm link   # 只在目前的 Node 版本下可用；要跨版本使用請改跑 setup.sh
 ```
 
+## macOS 可攜包
+
+每個版本提供 Apple Silicon（`darwin-arm64`）與 Intel（`darwin-x64`）兩種架構，各有兩種版本：
+
+| 版本 | 內容 | 瀏覽器 |
+|---|---|---|
+| full | Node runtime + PlayPilot + Chromium | 內附 Chromium，離線可用 |
+| lite（檔名帶 `-lite`） | Node runtime + PlayPilot | 使用系統 Google Chrome / Edge；沒有時執行 `playpilot install-browser` 下載至 `~/.playpilot/browsers` |
+
+### 安裝
+
+```bash
+tar xzf playpilot-<version>-darwin-arm64.tar.gz
+./playpilot-<version>-darwin-arm64/install.sh
+playpilot doctor
+```
+
+`install.sh` 會把程式放到 `~/.local/share/playpilot/versions/<名稱>`、以 `current` 連結指向目前版本，在 `~/.local/bin` 建立 `playpilot` / `pp` 連結，並連結 Skill 到 `~/.claude/skills/playpilot`（有 `~/.gemini` 時也會連結）。升級時解壓新版再執行一次 `install.sh` 即可，舊版會自動清除。可用的環境變數：`PLAYPILOT_INSTALL_DIR`、`PLAYPILOT_BIN_DIR`、`PLAYPILOT_SKIP_SKILL_LINK=1`、`PLAYPILOT_KEEP_OLD=1`。
+
+移除：`~/.local/share/playpilot/current/install.sh --uninstall`（保留 `~/.playpilot` 內的狀態與登入態）。
+
+### 瀏覽器來源
+
+`playpilot start --browser <source>` 或環境變數 `PLAYPILOT_BROWSER` 可指定 `auto`（預設，依序嘗試 bundled → chrome → msedge）、`bundled`、`chrome`、`msedge`。`playpilot status` 會顯示實際使用的來源。
+
+### 打包（維護者）
+
+```bash
+pnpm package:macos                                  # 產出 arm64 / x64 × full / lite 共 4 個包
+pnpm package:macos -- --arch arm64 --variant lite   # 只產出指定組合
+```
+
+產出位於 `release/`（含 `.sha256`）。需要 Node 26+、pnpm，以及可連線至 `nodejs.org` 與 Playwright CDN 的網路。內附的 Node 預設為目前 `node` 的版本，可用 `PLAYPILOT_NODE_VERSION` 指定。
+
+簽章與公證需加入 Apple Developer Program，並在鑰匙圈安裝 **Developer ID Application** 憑證：
+
+```bash
+# 只需設定一次：把公證帳號存進鑰匙圈（使用 App 專用密碼）
+xcrun notarytool store-credentials playpilot-notary \
+  --apple-id <Apple ID> --team-id <TEAMID> --password <App 專用密碼>
+
+PLAYPILOT_SIGN_IDENTITY="Developer ID Application: <名稱> (<TEAMID>)" \
+PLAYPILOT_NOTARY_PROFILE=playpilot-notary \
+pnpm package:macos
+```
+
+腳本會由內而外簽署包內所有 Mach-O 檔案與 `.app` / `.framework`（hardened runtime、timestamp，保留原本的 entitlements），驗證後送 Apple 公證，並在 `BUILD_INFO` 記錄 `signed` / `notarized`。tar.gz 無法 staple 公證票證，Gatekeeper 首次執行時會連線向 Apple 確認。未公證的包，`install.sh` 會移除 `com.apple.quarantine` 隔離屬性，讓程式可以執行。
+
 ## 常用指令
 
 ### 生命週期與導覽
@@ -39,6 +94,9 @@ playpilot start --auth work      # 啟動時載入已儲存的登入態
 playpilot open https://example.com
 playpilot status
 playpilot stop
+playpilot start --browser chrome # 改用系統 Google Chrome（auto | bundled | chrome | msedge）
+playpilot doctor                 # 檢查 Node、瀏覽器來源、狀態目錄與 daemon
+playpilot install-browser        # 下載 Playwright Chromium（lite 版或缺少瀏覽器時）
 ```
 
 ### 頁面快照與互動（`@eN` 元素編號）

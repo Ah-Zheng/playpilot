@@ -26,6 +26,8 @@ export interface StatusData {
   running: boolean;
   pid: number;
   headed: boolean;
+  /** 實際啟動的瀏覽器來源：bundled | chrome | msedge */
+  browser: string;
   url: string;
   title: string;
   viewport: { width: number; height: number } | null;
@@ -315,6 +317,11 @@ export function getStateDir(): string {
 
 export function getSocketPath(): string {
   return path.join(getStateDir(), 'daemon.sock');
+}
+
+/** daemon 啟動失敗時寫入的錯誤訊息檔，供 client 讀出可行動的錯誤 */
+export function getDaemonErrorPath(): string {
+  return path.join(getStateDir(), 'daemon-error.log');
 }
 
 export function getPidPath(): string {

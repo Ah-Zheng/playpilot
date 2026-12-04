@@ -4,7 +4,9 @@ import fs from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { BrowserPreference } from './daemon/browserResolve.js';
 import {
+  getDaemonErrorPath,
   getPidPath,
   getSocketPath,
   type DaemonRequest,
@@ -16,6 +18,7 @@ export interface StartDaemonOptions {
   headed?: boolean;
   idleMinutes?: number;
   authProfile?: string;
+  browser?: BrowserPreference;
 }
 
 export function isDaemonRunning(): Promise<boolean> {
@@ -33,7 +36,7 @@ export function isDaemonRunning(): Promise<boolean> {
 }
 
 async function cleanupStaleFiles(): Promise<void> {
-  for (const file of [getSocketPath(), getPidPath()]) {
+  for (const file of [getSocketPath(), getPidPath(), getDaemonErrorPath()]) {
     try {
       await fs.unlink(file);
     } catch (err: unknown) {
@@ -42,6 +45,20 @@ async function cleanupStaleFiles(): Promise<void> {
       }
     }
   }
+}
+
+async function readDaemonError(): Promise<string> {
+  // daemon 退出前才寫檔，稍等寫入完成
+  for (let i = 0; i < 10; i++) {
+    try {
+      const text = (await fs.readFile(getDaemonErrorPath(), 'utf8')).trim();
+      if (text.length > 0) return text;
+    } catch {
+      // 尚未寫入
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return '未知錯誤（daemon 已退出），請執行 playpilot doctor 檢查環境';
 }
 
 export async function ensureDaemon(options: StartDaemonOptions = {}): Promise<{ started: boolean }> {
@@ -63,11 +80,18 @@ export async function ensureDaemon(options: StartDaemonOptions = {}): Promise<{ 
   if (options.authProfile !== undefined) {
     args.push('--auth', options.authProfile);
   }
+  if (options.browser !== undefined) {
+    args.push('--browser', options.browser);
+  }
 
   const child = spawn(process.execPath, args, {
     detached: true,
     stdio: 'ignore',
     env: process.env,
+  });
+  let exited = false;
+  child.once('exit', () => {
+    exited = true;
   });
   child.unref();
 
@@ -76,10 +100,13 @@ export async function ensureDaemon(options: StartDaemonOptions = {}): Promise<{ 
     if (await isDaemonRunning()) {
       return { started: true };
     }
+    if (exited) {
+      throw new Error(`PlayPilot daemon 啟動失敗: ${await readDaemonError()}`);
+    }
     await new Promise((r) => setTimeout(r, 150));
   }
 
-  throw new Error('等待 PlayPilot daemon 啟動逾時（15 秒），請確認已安裝 Playwright Chromium');
+  throw new Error('等待 PlayPilot daemon 啟動逾時（15 秒），請執行 playpilot doctor 檢查瀏覽器與執行環境');
 }
 
 export async function sendCommand<T = unknown>(
