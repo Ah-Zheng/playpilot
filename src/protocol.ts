@@ -75,7 +75,21 @@ export interface SnapshotData {
   url: string;
   title: string;
   interactiveOnly: boolean;
+  /** 只列出目前視窗可見範圍內的元素 */
+  viewportOnly: boolean;
+  /** 限定掃描範圍的 CSS selector 或 @eN（未指定表示整頁） */
+  scope?: string;
+  /** 符合條件的元素總數（可能大於 elements.length，代表已依 limit 截斷） */
+  total: number;
   elements: SnapshotElement[];
+}
+
+export interface SnapshotOptions {
+  interactiveOnly?: boolean;
+  viewportOnly?: boolean;
+  scope?: string;
+  /** 最多回傳元素數量；未指定或 0 表示不限制 */
+  limit?: number;
 }
 
 export interface ActionResultData {
@@ -193,7 +207,7 @@ export type DaemonRequestPayload =
   | { action: 'console'; level?: ConsoleFilterLevel; clear?: boolean }
   | { action: 'network'; failedOnly?: boolean; clear?: boolean }
   | { action: 'check' }
-  | { action: 'snapshot'; interactiveOnly?: boolean }
+  | ({ action: 'snapshot' } & SnapshotOptions)
   | { action: 'click'; target: string }
   | { action: 'fill'; target: string; value: string }
   | { action: 'select'; target: string; value: string; byLabel?: boolean }

@@ -6,6 +6,14 @@ import { Command } from 'commander';
 import { ensureDaemon, isDaemonRunning, sendCommand } from './client.js';
 import { BROWSER_PREFERENCES, parseBrowserPreference, type BrowserPreference } from './daemon/browserResolve.js';
 import { formatSnapshotText } from './daemon/snapshot.js';
+import {
+  DEFAULT_LOG_LIMIT,
+  DEFAULT_SNAPSHOT_LIMIT,
+  formatConsoleLines,
+  formatNetworkLines,
+  parseLimit,
+  takeLast,
+} from './format.js';
 import { formatDoctorText, getBrowsersPath, getPlayPilotVersion, getPlaywrightCliPath, runDoctor } from './doctor.js';
 import { executeTestScript, formatRunReportText } from './runner/executor.js';
 import { parseTestScript } from './runner/schema.js';
@@ -32,6 +40,7 @@ import {
   type QueueEventEntry,
   type ScreenshotData,
   type SnapshotData,
+  type SnapshotOptions,
   type StatusData,
   type ViewportData,
   type WaitUntilState,
@@ -46,7 +55,11 @@ program
   .version(getPlayPilotVersion());
 
 function printJson(data: unknown): void {
-  process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify(data)}\n`);
+}
+
+function writeLines(lines: string[]): void {
+  if (lines.length > 0) process.stdout.write(`${lines.join('\n')}\n`);
 }
 
 function handleError(err: unknown): void {
@@ -239,21 +252,38 @@ program
     }
   });
 
+interface SnapshotCliOptions {
+  interactive: boolean;
+  scope?: string;
+  viewport: boolean;
+  limit: string;
+  full: boolean;
+  json: boolean;
+}
+
 program
   .command('snapshot')
   .description('萃取精簡頁面結構並為元素標註 @eN 編號')
   .option('-i, --interactive', '僅輸出可互動元素（最省 Token）', false)
+  .option('--scope <target>', '只掃描指定區塊內的元素（CSS selector 或 @eN）')
+  .option('--viewport', '只列出目前視窗可見範圍內的元素', false)
+  .option('--limit <n>', '最多列出幾個元素（0 表示不限制）', String(DEFAULT_SNAPSHOT_LIMIT))
+  .option('--full', '不截斷元素名稱、值與 href', false)
   .option('--json', '以 JSON 格式輸出', false)
-  .action(async (opts: { interactive: boolean; json: boolean }) => {
+  .action(async (opts: SnapshotCliOptions) => {
     try {
-      const data = await sendCommand<SnapshotData>({
+      const request: { action: 'snapshot' } & SnapshotOptions = {
         action: 'snapshot',
         interactiveOnly: opts.interactive,
-      });
+        viewportOnly: opts.viewport,
+        limit: parseLimit(opts.limit, DEFAULT_SNAPSHOT_LIMIT),
+      };
+      if (opts.scope) request.scope = opts.scope;
+      const data = await sendCommand<SnapshotData>(request);
       if (opts.json) {
         printJson(data);
       } else {
-        process.stdout.write(`${formatSnapshotText(data)}\n`);
+        process.stdout.write(`${formatSnapshotText(data, { full: opts.full })}\n`);
       }
     } catch (err) {
       handleError(err);
@@ -488,7 +518,7 @@ program
       } else if (typeof data.result === 'string') {
         process.stdout.write(`${data.result}\n`);
       } else {
-        process.stdout.write(`${JSON.stringify(data.result, null, 2)}\n`);
+        process.stdout.write(`${JSON.stringify(data.result)}\n`);
       }
     } catch (err) {
       handleError(err);
@@ -524,24 +554,24 @@ program
   .command('console')
   .description('查看頁面 Console 訊息與 JS 例外')
   .option('--level <level>', '過濾等級：all | warn | error', 'all')
+  .option('--limit <n>', '最多列出最近幾組（重複訊息合併計算；0 表示不限制）', String(DEFAULT_LOG_LIMIT))
+  .option('--full', '輸出完整訊息與 stack，不合併重複項', false)
   .option('--clear', '讀取後清空紀錄', false)
   .option('--json', '以 JSON 格式輸出', false)
-  .action(async (opts: { level: ConsoleFilterLevel; clear: boolean; json: boolean }) => {
+  .action(async (opts: { level: ConsoleFilterLevel; limit: string; full: boolean; clear: boolean; json: boolean }) => {
     try {
+      const limit = parseLimit(opts.limit, DEFAULT_LOG_LIMIT);
       const entries = await sendCommand<ConsoleEntry[]>({
         action: 'console',
         level: opts.level,
         clear: opts.clear,
       });
       if (opts.json) {
-        printJson(entries);
+        printJson(takeLast(entries, limit));
       } else if (entries.length === 0) {
         process.stdout.write('(無 Console 紀錄)\n');
       } else {
-        for (const e of entries) {
-          const loc = e.location ? ` (${e.location})` : '';
-          process.stdout.write(`[${e.level.toUpperCase()}] ${e.text}${loc}\n`);
-        }
+        writeLines(formatConsoleLines(entries, { limit, full: opts.full }));
       }
     } catch (err) {
       handleError(err);
@@ -552,24 +582,24 @@ program
   .command('network')
   .description('查看網路請求紀錄')
   .option('--failed', '只顯示失敗或 HTTP >= 400 的請求', false)
+  .option('--limit <n>', '最多列出最近幾組（重複請求合併計算；0 表示不限制）', String(DEFAULT_LOG_LIMIT))
+  .option('--full', '輸出完整 URL（含 query string），不合併重複項', false)
   .option('--clear', '讀取後清空紀錄', false)
   .option('--json', '以 JSON 格式輸出', false)
-  .action(async (opts: { failed: boolean; clear: boolean; json: boolean }) => {
+  .action(async (opts: { failed: boolean; limit: string; full: boolean; clear: boolean; json: boolean }) => {
     try {
+      const limit = parseLimit(opts.limit, DEFAULT_LOG_LIMIT);
       const entries = await sendCommand<NetworkEntry[]>({
         action: 'network',
         failedOnly: opts.failed,
         clear: opts.clear,
       });
       if (opts.json) {
-        printJson(entries);
+        printJson(takeLast(entries, limit));
       } else if (entries.length === 0) {
         process.stdout.write('(無網路請求紀錄)\n');
       } else {
-        for (const e of entries) {
-          const status = e.status !== undefined ? String(e.status) : `FAILED(${e.failureText ?? 'unknown'})`;
-          process.stdout.write(`[${status}] ${e.method} ${e.url}\n`);
-        }
+        writeLines(formatNetworkLines(entries, { limit, full: opts.full }));
       }
     } catch (err) {
       handleError(err);
@@ -579,12 +609,19 @@ program
 program
   .command('check')
   .description('一鍵健康檢查（Console 錯誤與失敗網路請求）')
+  .option('--limit <n>', '每類錯誤最多列出最近幾組（0 表示不限制）', String(DEFAULT_LOG_LIMIT))
+  .option('--full', '輸出完整訊息與 URL，不合併重複項', false)
   .option('--json', '以 JSON 格式輸出', false)
-  .action(async (opts: { json: boolean }) => {
+  .action(async (opts: { limit: string; full: boolean; json: boolean }) => {
     try {
+      const limit = parseLimit(opts.limit, DEFAULT_LOG_LIMIT);
       const data = await sendCommand<CheckData>({ action: 'check' });
       if (opts.json) {
-        printJson(data);
+        printJson({
+          ...data,
+          consoleErrors: takeLast(data.consoleErrors, limit),
+          networkErrors: takeLast(data.networkErrors, limit),
+        });
       } else {
         const badge = data.ok ? 'PASS' : 'FAIL';
         process.stdout.write(
@@ -595,13 +632,9 @@ program
             `Network 錯誤: ${data.networkErrors.length}`,
           ].join('\n') + '\n',
         );
-        for (const err of data.consoleErrors) {
-          process.stdout.write(`  - [CONSOLE:${err.level}] ${err.text}\n`);
-        }
-        for (const netErr of data.networkErrors) {
-          const code = netErr.status !== undefined ? String(netErr.status) : (netErr.failureText ?? 'FAILED');
-          process.stdout.write(`  - [NET:${code}] ${netErr.method} ${netErr.url}\n`);
-        }
+        const formatOpts = { limit, full: opts.full };
+        writeLines(formatConsoleLines(data.consoleErrors, formatOpts).map((line) => `  - ${line}`));
+        writeLines(formatNetworkLines(data.networkErrors, formatOpts).map((line) => `  - ${line}`));
       }
       if (!data.ok) {
         process.exitCode = 1;

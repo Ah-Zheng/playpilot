@@ -28,6 +28,7 @@ import {
   type QueueEventEntry,
   type ScreenshotData,
   type SnapshotData,
+  type SnapshotOptions,
   type StatusData,
   type ViewportData,
   type WaitUntilState,
@@ -385,9 +386,9 @@ export class BrowserSession {
     };
   }
 
-  async snapshot(interactiveOnly = false): Promise<SnapshotData> {
+  async snapshot(options: SnapshotOptions = {}): Promise<SnapshotData> {
     const page = this.ensurePage();
-    return captureSnapshot(page, interactiveOnly);
+    return captureSnapshot(page, options);
   }
 
   async click(target: string): Promise<ActionResultData> {

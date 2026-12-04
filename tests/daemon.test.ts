@@ -143,6 +143,55 @@ describe('PlayPilot daemon integration', () => {
     expect(evalRes.result).toBe('歡迎 AhZheng');
   }, 30_000);
 
+  it('limits snapshot output by scope, viewport, and limit', async () => {
+    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+
+    const html = encodeURIComponent(`<!doctype html>
+      <html>
+        <head><title>Scope Page</title></head>
+        <body style="margin:0">
+          <nav id="nav"><a href="/a">A</a><a href="/b">B</a></nav>
+          <main id="main"><button>M1</button><button>M2</button><button>M3</button></main>
+          <div style="height:5000px"></div>
+          <button id="far">Far</button>
+        </body>
+      </html>`);
+    await sendCommand<OpenData>({ action: 'open', url: `data:text/html;charset=utf-8,${html}` });
+
+    const all = await sendCommand<SnapshotData>({ action: 'snapshot', interactiveOnly: true });
+    expect(all.total).toBe(6);
+    expect(all.elements).toHaveLength(6);
+
+    const limited = await sendCommand<SnapshotData>({ action: 'snapshot', interactiveOnly: true, limit: 2 });
+    expect(limited.total).toBe(6);
+    expect(limited.elements.map((e) => e.ref)).toEqual(['@e1', '@e2']);
+
+    const scoped = await sendCommand<SnapshotData>({ action: 'snapshot', interactiveOnly: true, scope: '#main' });
+    expect(scoped.elements.map((e) => e.name)).toEqual(['M1', 'M2', 'M3']);
+
+    const navSnap = await sendCommand<SnapshotData>({ action: 'snapshot', scope: '#nav' });
+    expect(navSnap.elements).toHaveLength(2);
+
+    const inView = await sendCommand<SnapshotData>({ action: 'snapshot', interactiveOnly: true, viewportOnly: true });
+    expect(inView.elements.some((e) => e.name === 'Far')).toBe(false);
+    expect(inView.total).toBe(5);
+
+    await expect(sendCommand({ action: 'snapshot', scope: '#missing' })).rejects.toThrow(/找不到 scope/);
+  }, 30_000);
+
+  it('supports @eN as snapshot scope', async () => {
+    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    const html = encodeURIComponent(
+      '<!doctype html><html><body><div role="tab" tabindex="0"><button>Inner</button></div><button>Outer</button></body></html>',
+    );
+    await sendCommand<OpenData>({ action: 'open', url: `data:text/html;charset=utf-8,${html}` });
+    const first = await sendCommand<SnapshotData>({ action: 'snapshot', interactiveOnly: true });
+    const tab = first.elements.find((e) => e.role === 'tab');
+    expect(tab).toBeDefined();
+    const scoped = await sendCommand<SnapshotData>({ action: 'snapshot', interactiveOnly: true, scope: tab!.ref });
+    expect(scoped.elements.map((e) => e.name)).toEqual(['Inner']);
+  }, 30_000);
+
   it('saves, loads, lists, and deletes auth storageState safely', async () => {
     expect(() => validateAuthName('../escape')).toThrow();
     expect(validateAuthName('work_stage-1')).toBe('work_stage-1');

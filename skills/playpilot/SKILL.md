@@ -22,12 +22,14 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
    ```bash
    playpilot check
    ```
-   若有錯誤，用 `playpilot console --level error` 或 `playpilot network --failed` 查看完整明細。
+   若有錯誤，用 `playpilot console --level error` 或 `playpilot network --failed` 查看明細（預設已合併重複項、只留第一行並截短 URL；真的需要 stack 或 query string 時才加 `--full`）。
 3. **觀測頁面並互動（省 Token 原則）**：
-   - 先取得精簡元素清單與 `@eN` 編號：
+   - 先取得精簡元素清單與 `@eN` 編號，**優先縮小範圍**：
      ```bash
-     playpilot snapshot -i
+     playpilot snapshot -i --viewport           # 只列視窗內可見元素
+     playpilot snapshot -i --scope "#main"      # 只看指定區塊（CSS selector 或上一輪的 @eN）
      ```
+     預設最多列 100 個元素，超過時結尾會提示未列出數量；改用 `--scope` 縮小範圍，不要直接 `--limit 0`。
    - 依編號操作元素，不要猜測冗長的 CSS selector：
      ```bash
      playpilot fill @e2 "search keyword"
@@ -39,7 +41,7 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
      playpilot wait --text "搜尋結果"
      playpilot viewport --mobile           # 切換 RWD 尺寸（亦支援 --tablet / --desktop / 390x844）
      ```
-   - 頁面跳轉或 DOM 大幅更新後，重新執行 `playpilot snapshot -i` 取得最新編號。
+   - 頁面跳轉或 DOM 大幅更新後，重新執行 `playpilot snapshot -i` 取得最新編號；只有局部更新時用 `--scope` 只重抓該區塊。
 4. **埋點與事件驗證（可選）**：
    - 監聽指定的全域事件陣列（由專案程式碼或環境變數取得目標名稱，切勿寫死敏感名稱）：
      ```bash
@@ -71,7 +73,7 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
    ```bash
    playpilot screenshot
    ```
-   取得輸出的檔案路徑後，直接用讀檔工具檢視截圖確認版面與視覺狀態。
+   取得輸出的檔案路徑後，直接用讀檔工具檢視截圖確認版面與視覺狀態。截圖很耗 Token，能用 `assert` 或 `snapshot` 確認的就不要截圖，也避免使用 `--full`。
 6. **收尾**：
    任務完成後若不需保留瀏覽器，執行 `playpilot stop` 釋放資源（未手動關閉時，Daemon 預設閒置 15 分鐘也會自動回收）。
 
@@ -139,8 +141,10 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
 2. 沒有可用瀏覽器時，請使用者執行 `playpilot install-browser` 下載 Chromium，或在已安裝 Google Chrome 的環境改用 `playpilot start --browser chrome`。
 3. 瀏覽器來源可用 `--browser auto|bundled|chrome|msedge` 或環境變數 `PLAYPILOT_BROWSER` 指定；預設 `auto` 會依序嘗試 bundled → chrome → msedge。
 
-## 安全與輸出原則
+## 安全與輸出原則（省 Token）
 
-- 優先使用 `snapshot -i` 與 `check`，避免用 `eval` 傾倒整份 `document.documentElement.outerHTML`。
-- 需要程式解析時為指令加上 `--json`。
+- 驗收優先用 `assert` 與 `check`（只回 PASS／FAIL 摘要），其次 `snapshot -i --scope/--viewport`，最後才截圖。
+- 避免用 `eval` 傾倒整份 `document.documentElement.outerHTML`。
+- `--limit 0` 與 `--full` 會輸出完整內容，只在預設摘要不足以定位問題時使用。
+- 需要程式解析時為指令加上 `--json`（單行 JSON；`console`、`network`、`check` 同樣受 `--limit` 限制）。
 - 嚴禁讀取、印出或提交 `~/.playpilot/auth/*.json` 的內容（內含敏感 Cookie／Token）。

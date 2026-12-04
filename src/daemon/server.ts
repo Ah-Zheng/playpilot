@@ -117,7 +117,7 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
           return { res: { id: req.id, ok: true, data: await session.check() }, shouldStop: false };
         case 'snapshot':
           return {
-            res: { id: req.id, ok: true, data: await session.snapshot(req.interactiveOnly) },
+            res: { id: req.id, ok: true, data: await session.snapshot(req) },
             shouldStop: false,
           };
         case 'click':

@@ -152,6 +152,7 @@ playpilot install-browser        # 下載 Playwright Chromium（lite 版或缺�
 ```bash
 playpilot snapshot               # 萃取頁面結構與 @eN 編號
 playpilot snapshot -i            # 僅列出可互動元素（最省 Token）
+playpilot snapshot -i --scope "#main" --viewport  # 只看指定區塊、視窗內的元素（預設最多 100 個，--limit 0 取消上限）
 playpilot fill @e2 "hello"       # 填寫表單
 playpilot select @e3 "tw"        # 選擇下拉選單（加 --by-label 可依顯示文字選擇）
 playpilot checkbox @e4           # 勾選核取方塊（加 --uncheck 取消勾選）
@@ -173,6 +174,7 @@ playpilot screenshot             # 截圖並輸出檔案路徑
 playpilot screenshot ./out.png --full
 playpilot console --level error  # 查看 Console 錯誤與 JS 例外
 playpilot network --failed       # 查看失敗或 HTTP >= 400 的網路請求
+# console / network / check 預設合併重複項、截短訊息與 URL、只列最近 20 組；--limit 0 取消上限，--full 看完整內容
 playpilot events watch <name>    # 監聽指定 window.<name> 全域事件陣列（跳轉亦保留）
 playpilot events --event <ev>    # 查詢已收集的全域事件（支援 --queue / --clear）
 playpilot ga4 --event <ev>       # 查看並解析 GA4 /g/collect 請求事件
