@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { Locator, Page } from 'playwright';
 
 /** 假游標覆蓋層的自訂元素標籤（截圖時以 CSS 隱藏） */
@@ -7,6 +8,7 @@ export const MARKER_TAG = 'playpilot-marker';
 
 const CURSOR_MOVE_MS = 350;
 const LOCATE_TIMEOUT_MS = 2_000;
+const FAST_LOCATE_TIMEOUT_MS = 250;
 
 /** click 會顯示點擊波紋；move 只移動游標（如 hover） */
 export type PointerKind = 'click' | 'move';
@@ -149,6 +151,32 @@ export async function trackPointer(
   animate: boolean,
 ): Promise<ActionPoint | null> {
   try {
+    if (!animate) {
+      // 非動畫模式（如預設 headless）避免前置 scroll 與 2 秒阻塞，以單次短逾時 evaluate 取得中心座標
+      const pos = await locator.evaluate(
+        (el) => {
+          const rect = el.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) return null;
+          return {
+            x: Math.round(rect.left + rect.width / 2),
+            y: Math.round(rect.top + rect.height / 2),
+            scrollX: window.scrollX,
+            scrollY: window.scrollY,
+          };
+        },
+        undefined,
+        { timeout: FAST_LOCATE_TIMEOUT_MS },
+      );
+      if (!pos) return null;
+      return {
+        x: pos.x,
+        y: pos.y,
+        pageX: pos.x + pos.scrollX,
+        pageY: pos.y + pos.scrollY,
+        url: page.url(),
+      };
+    }
+
     await locator.scrollIntoViewIfNeeded({ timeout: LOCATE_TIMEOUT_MS });
     const box = await locator.boundingBox({ timeout: LOCATE_TIMEOUT_MS });
     if (!box) return null;
@@ -169,11 +197,12 @@ export async function trackPointer(
 }
 
 /** 於頁面內執行：在文件座標畫上紅圈標記（須自包含，會被序列化） */
-function drawMarkerInPage(args: { tag: string; pageX: number; pageY: number }): void {
+function drawMarkerInPage(args: { tag: string; markerId: string; pageX: number; pageY: number }): void {
   const root = document.documentElement;
   if (!root) return;
   const marker = document.createElement(args.tag);
   marker.setAttribute('aria-hidden', 'true');
+  marker.setAttribute('data-marker-id', args.markerId);
   const size = 30;
   Object.assign(marker.style, {
     position: 'absolute',
@@ -208,9 +237,11 @@ function drawMarkerInPage(args: { tag: string; pageX: number; pageY: number }): 
   root.appendChild(marker);
 }
 
-function removeMarkersInPage(tag: string): void {
-  for (const el of document.querySelectorAll(tag)) {
-    el.remove();
+function removeMarkerInPage(args: { tag: string; markerId: string }): void {
+  for (const el of document.querySelectorAll(args.tag)) {
+    if (el.getAttribute('data-marker-id') === args.markerId) {
+      el.remove();
+    }
   }
 }
 
@@ -226,9 +257,16 @@ export async function withActionMarker<T>(
   capture: () => Promise<T>,
 ): Promise<{ result: T; marked: boolean }> {
   let marked = false;
+  let markerId: string | null = null;
   if (isPointApplicable(point, page.url())) {
+    markerId = crypto.randomUUID();
     try {
-      await page.evaluate(drawMarkerInPage, { tag: MARKER_TAG, pageX: point.pageX, pageY: point.pageY });
+      await page.evaluate(drawMarkerInPage, {
+        tag: MARKER_TAG,
+        markerId,
+        pageX: point.pageX,
+        pageY: point.pageY,
+      });
       marked = true;
     } catch {
       marked = false;
@@ -237,8 +275,8 @@ export async function withActionMarker<T>(
   try {
     return { result: await capture(), marked };
   } finally {
-    if (marked) {
-      await page.evaluate(removeMarkersInPage, MARKER_TAG).catch(() => {});
+    if (markerId !== null) {
+      await page.evaluate(removeMarkerInPage, { tag: MARKER_TAG, markerId }).catch(() => {});
     }
   }
 }

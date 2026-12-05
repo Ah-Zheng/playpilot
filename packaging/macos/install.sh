@@ -13,8 +13,19 @@ set -euo pipefail
 PKG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_ROOT="${PLAYPILOT_INSTALL_DIR:-$HOME/.local/share/playpilot}"
 BIN_DIR="${PLAYPILOT_BIN_DIR:-$HOME/.local/bin}"
+while [ "$INSTALL_ROOT" != "/" ] && [[ "$INSTALL_ROOT" == */ ]]; do INSTALL_ROOT="${INSTALL_ROOT%/}"; done
+while [ "$BIN_DIR" != "/" ] && [[ "$BIN_DIR" == */ ]]; do BIN_DIR="${BIN_DIR%/}"; done
 SKILL_TARGETS=("$HOME/.claude/skills")
 [ -d "$HOME/.gemini" ] && SKILL_TARGETS+=("$HOME/.gemini/skills")
+
+validate_install_root() {
+  case "$INSTALL_ROOT" in
+    ""|"/"|"$HOME"|"$HOME/.local"|"$HOME/.local/share"|"/usr"|"/usr/local"|"/opt"|"/tmp"|"/var")
+      echo "錯誤: 不安全的安裝目錄 PLAYPILOT_INSTALL_DIR=${INSTALL_ROOT:-<空>}，請改用專用子目錄（例如 ~/.local/share/playpilot）" >&2
+      exit 1
+      ;;
+  esac
+}
 
 read_info() {
   grep "^$1=" "$PKG_DIR/BUILD_INFO" 2>/dev/null | head -1 | cut -d= -f2-
@@ -36,6 +47,7 @@ stop_current_daemon() {
 }
 
 uninstall() {
+  validate_install_root
   echo "==> 移除 PlayPilot"
   stop_current_daemon
   for name in playpilot pp; do
@@ -44,8 +56,9 @@ uninstall() {
   for target in "${SKILL_TARGETS[@]}"; do
     remove_link_if_ours "$target/playpilot"
   done
-  rm -rf "$INSTALL_ROOT"
-  echo "    已刪除: $INSTALL_ROOT"
+  rm -rf "$INSTALL_ROOT/versions" "$INSTALL_ROOT/current"
+  rmdir "$INSTALL_ROOT" 2>/dev/null || true
+  echo "    已刪除: $INSTALL_ROOT（versions / current）"
   echo "    狀態與登入態保留於 ${PLAYPILOT_HOME:-$HOME/.playpilot}，不需要可自行刪除"
 }
 
@@ -67,6 +80,7 @@ check_arch() {
 }
 
 install() {
+  validate_install_root
   if [ ! -f "$PKG_DIR/BUILD_INFO" ] || [ ! -x "$PKG_DIR/runtime/node" ]; then
     echo "錯誤: 找不到 BUILD_INFO 或 runtime/node，請在解壓後的 PlayPilot 目錄中執行本腳本" >&2
     exit 1

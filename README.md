@@ -146,14 +146,14 @@ playpilot status
 playpilot stop
 playpilot start --browser chrome # 改用系統 Google Chrome（auto | bundled | chrome | msedge）
 playpilot doctor                 # 檢查 Node、瀏覽器來源、狀態目錄與 daemon
-playpilot install-browser        # 下載 Playwright Chromium（lite 版或缺少瀏覽器時）
+playpilot install-browser        # 下載 Playwright Chromium（lite 版或缺少瀏覽器時，加 --force 強制重裝）
 ```
 
 ### 頁面快照與互動（`@eN` 元素編號）
 ```bash
 playpilot snapshot               # 萃取頁面結構與 @eN 編號
 playpilot snapshot -i            # 僅列出可互動元素（最省 Token）
-playpilot snapshot -i --scope "#main" --viewport  # 只看指定區塊、視窗內的元素（預設最多 100 個，--limit 0 取消上限）
+playpilot snapshot -i --scope "#main" --viewport  # 只看指定區塊、視窗內的元素（預設最多 100 個，--limit 0 取消上限，--full 輸出完整屬性）
 playpilot fill @e2 "hello"       # 填寫表單
 playpilot select @e3 "tw"        # 選擇下拉選單（加 --by-label 可依顯示文字選擇）
 playpilot checkbox @e4           # 勾選核取方塊（加 --uncheck 取消勾選）
@@ -201,7 +201,7 @@ playpilot auth list              # 列出已儲存的登入態名稱
 playpilot auth delete work       # 刪除指定登入態
 ```
 
-所有指令皆支援 `--json` 輸出結構化 JSON。
+除 `install-browser` 外，所有指令皆支援 `--json` 輸出結構化 JSON。
 
 ## 搭配 AI Agent（Claude Code / Antigravity）
 

@@ -166,6 +166,10 @@ describe('PlayPilot daemon integration', () => {
     expect(limited.total).toBe(6);
     expect(limited.elements.map((e) => e.ref)).toEqual(['@e1', '@e2']);
 
+    const unlimited = await sendCommand<SnapshotData>({ action: 'snapshot', interactiveOnly: true, limit: 0 });
+    expect(unlimited.total).toBe(6);
+    expect(unlimited.elements).toHaveLength(6);
+
     const scoped = await sendCommand<SnapshotData>({ action: 'snapshot', interactiveOnly: true, scope: '#main' });
     expect(scoped.elements.map((e) => e.name)).toEqual(['M1', 'M2', 'M3']);
 
@@ -177,6 +181,7 @@ describe('PlayPilot daemon integration', () => {
     expect(inView.total).toBe(5);
 
     await expect(sendCommand({ action: 'snapshot', scope: '#missing' })).rejects.toThrow(/找不到 scope/);
+    await expect(sendCommand({ action: 'snapshot', scope: '##invalid' })).rejects.toThrow(/不是合法的 CSS selector/);
   }, 30_000);
 
   it('supports @eN as snapshot scope', async () => {
@@ -656,7 +661,8 @@ describe('PlayPilot daemon integration', () => {
 
     const marked = await sendCommand<ScreenshotData>({ action: 'screenshot', mark: true, fullPage: true });
     expect(marked.marked).toBe(true);
-    await expect(fs.stat(marked.path)).resolves.toBeTruthy();
+    const markedStat = await fs.stat(marked.path);
+    expect(markedStat.size).toBeGreaterThan(0);
     const leftover = await sendCommand<EvalData>({
       action: 'eval',
       expression: "document.querySelectorAll('playpilot-marker').length",

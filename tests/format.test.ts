@@ -45,6 +45,9 @@ describe('基礎截斷工具', () => {
     expect(parseLimit(undefined, 20)).toBe(20);
     expect(parseLimit('0', 20)).toBe(0);
     expect(parseLimit('5', 20)).toBe(5);
+    expect(() => parseLimit('', 20)).toThrow(/--limit/);
+    expect(() => parseLimit('   ', 20)).toThrow(/--limit/);
+    expect(() => parseLimit('1.5', 20)).toThrow(/--limit/);
     expect(() => parseLimit('-1', 20)).toThrow(/--limit/);
     expect(() => parseLimit('abc', 20)).toThrow(/--limit/);
   });
@@ -93,6 +96,30 @@ describe('formatNetworkLines', () => {
     expect(lines).toEqual([
       '[500] GET https://example.test/api/a?… (×2)',
       '[FAILED(net::ERR_FAILED)] GET https://example.test/api/b',
+    ]);
+  });
+
+  it('超過上限時省略較早請求並提示數量', () => {
+    const entries = Array.from({ length: 4 }, (_, i) => netEntry(`https://example.test/api/${i}`, 500));
+    const lines = formatNetworkLines(entries, { limit: 2, full: false });
+    expect(lines[0]).toMatch(/2 組/);
+    expect(lines.slice(1)).toEqual([
+      '[500] GET https://example.test/api/2',
+      '[500] GET https://example.test/api/3',
+    ]);
+  });
+
+  it('--full 保留完整 URL 且不合併重複項', () => {
+    const lines = formatNetworkLines(
+      [
+        netEntry('https://example.test/api/a?x=1', 500),
+        netEntry('https://example.test/api/a?x=1', 500),
+      ],
+      { limit: 0, full: true },
+    );
+    expect(lines).toEqual([
+      '[500] GET https://example.test/api/a?x=1',
+      '[500] GET https://example.test/api/a?x=1',
     ]);
   });
 });

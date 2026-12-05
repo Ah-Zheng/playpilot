@@ -630,10 +630,14 @@ program
       const limit = parseLimit(opts.limit, DEFAULT_LOG_LIMIT);
       const data = await sendCommand<CheckData>({ action: 'check' });
       if (opts.json) {
+        const consoleErrors = takeLast(data.consoleErrors, limit);
+        const networkErrors = takeLast(data.networkErrors, limit);
         printJson({
           ...data,
-          consoleErrors: takeLast(data.consoleErrors, limit),
-          networkErrors: takeLast(data.networkErrors, limit),
+          consoleErrors,
+          networkErrors,
+          consoleErrorsTotal: data.consoleErrors.length,
+          networkErrorsTotal: data.networkErrors.length,
         });
       } else {
         const badge = data.ok ? 'PASS' : 'FAIL';

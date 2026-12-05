@@ -115,7 +115,7 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
    ```bash
    playpilot run ./e2e/checkout.yaml --var BASE_URL=http://localhost:3000 --var TRACKING_QUEUE=<queue>
    ```
-   - 支援 `--json` 輸出結構化報告；失敗時會以非 0 exit code 結束，並**自動截圖與附帶現場摘要**（URL、Console／Network 錯誤、最近事件與跳轉攔截紀錄），直接檢視截圖與摘要即可定位問題。
+   - 支援 `--json` 輸出結構化報告；`screenshot` 步驟可用 `{ path, fullPage, mark: true }` 標記最後互動位置。失敗時會以非 0 exit code 結束，並**自動截圖（附帶最後互動位置標記）與現場摘要**（URL、Console／Network 錯誤、最近事件與跳轉攔截紀錄），直接檢視截圖與摘要即可定位問題。
 
 ## 登入態處理
 
@@ -139,7 +139,7 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
 `start` 或 `open` 回報找不到瀏覽器、daemon 啟動失敗時：
 
 1. 執行 `playpilot doctor`（或加 `--json`）檢查 Node、瀏覽器來源、狀態目錄與 daemon；有 `[FAIL]` 時 exit code 非 0。
-2. 沒有可用瀏覽器時，請使用者執行 `playpilot install-browser` 下載 Chromium，或在已安裝 Google Chrome 的環境改用 `playpilot start --browser chrome`。
+2. 沒有可用瀏覽器時，請使用者執行 `playpilot install-browser` 下載 Chromium（已安裝但需強制重裝時加 `--force`），或在已安裝 Google Chrome 的環境改用 `playpilot start --browser chrome`。
 3. 瀏覽器來源可用 `--browser auto|bundled|chrome|msedge` 或環境變數 `PLAYPILOT_BROWSER` 指定；預設 `auto` 會依序嘗試 bundled → chrome → msedge。
 
 ## 在 Claude Code 沙箱中使用

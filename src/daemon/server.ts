@@ -294,22 +294,36 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
     });
   });
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(socketPath, () => {
-      server.off('error', reject);
-      resolve();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(socketPath, () => {
+        server.off('error', reject);
+        resolve();
+      });
     });
-  });
 
-  await fs.chmod(socketPath, 0o600);
-  await fs.writeFile(pidPath, `${process.pid}\n`, { mode: 0o600 });
+    await fs.chmod(socketPath, 0o600);
+    await fs.writeFile(pidPath, `${process.pid}\n`, { mode: 0o600 });
+  } catch (err) {
+    await new Promise<void>((resolve) => {
+      if (server.listening) {
+        server.close(() => resolve());
+      } else {
+        resolve();
+      }
+    });
+    await session.close().catch(() => {});
+    await safeUnlink(socketPath).catch(() => {});
+    await safeUnlink(pidPath).catch(() => {});
+    throw err;
+  }
   resetIdleTimer();
 
   return { socketPath, shutdown };
 }
 
-function parseCliArgs(argv: string[]): DaemonOptions {
+export function parseCliArgs(argv: string[]): DaemonOptions {
   const headed = argv.includes('--headed');
   const idleIdx = argv.indexOf('--idle-timeout');
   let idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS;

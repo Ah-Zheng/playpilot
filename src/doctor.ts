@@ -92,10 +92,14 @@ export function getPlaywrightCliPath(): string {
 export async function runDoctor(): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [];
 
-  let preference: BrowserPreference = 'auto';
+  const rawBrowserEnv = process.env[BROWSER_ENV_VAR];
+  let preference: BrowserPreference | null = null;
+  let browserPreferenceDisplay: string = 'auto';
   try {
-    preference = parseBrowserPreference(process.env[BROWSER_ENV_VAR]);
+    preference = parseBrowserPreference(rawBrowserEnv);
+    browserPreferenceDisplay = preference;
   } catch (err) {
+    browserPreferenceDisplay = rawBrowserEnv ?? '';
     checks.push({ name: BROWSER_ENV_VAR, level: 'error', detail: (err as Error).message });
   }
 
@@ -119,18 +123,22 @@ export async function runDoctor(): Promise<DoctorReport> {
   checks.push({ name: 'system chrome', level: chromePath ? 'ok' : 'warn', detail: chromePath ?? '未偵測到' });
   checks.push({ name: 'system msedge', level: edgePath ? 'ok' : 'warn', detail: edgePath ?? '未偵測到' });
 
-  const resolvedBrowser = pickAvailableBrowser(preference, {
-    bundled: bundledFound,
-    chrome: chromePath !== null,
-    msedge: edgePath !== null,
-  });
-  checks.push({
-    name: 'browser',
-    level: resolvedBrowser ? 'ok' : 'error',
-    detail: resolvedBrowser
-      ? `將使用 ${resolvedBrowser}（偏好：${preference}）`
-      : `偏好 ${preference} 沒有可用瀏覽器，請執行 playpilot install-browser 或安裝 Google Chrome`,
-  });
+  const resolvedBrowser = preference
+    ? pickAvailableBrowser(preference, {
+        bundled: bundledFound,
+        chrome: chromePath !== null,
+        msedge: edgePath !== null,
+      })
+    : null;
+  if (preference) {
+    checks.push({
+      name: 'browser',
+      level: resolvedBrowser ? 'ok' : 'error',
+      detail: resolvedBrowser
+        ? `將使用 ${resolvedBrowser}（偏好：${preference}）`
+        : `偏好 ${preference} 沒有可用瀏覽器，請執行 playpilot install-browser 或安裝 Google Chrome`,
+    });
+  }
 
   const stateDir = getStateDir();
   try {
@@ -158,7 +166,7 @@ export async function runDoctor(): Promise<DoctorReport> {
     platform: `${os.platform()}-${os.arch()}`,
     packageRoot: process.env['PLAYPILOT_PACKAGE_ROOT'] ?? null,
     browsersPath: getBrowsersPath(),
-    browserPreference: preference,
+    browserPreference: browserPreferenceDisplay,
     resolvedBrowser,
     checks,
   };

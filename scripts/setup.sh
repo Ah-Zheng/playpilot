@@ -41,6 +41,7 @@ NODE_BIN="$(command -v node)"
 BIN_DIR="${PLAYPILOT_BIN_DIR:-$HOME/.local/bin}"
 mkdir -p "$BIN_DIR"
 for name in playpilot pp; do
+  rm -f "$BIN_DIR/$name"
   cat > "$BIN_DIR/$name" <<EOF
 #!/usr/bin/env bash
 exec "$NODE_BIN" "$ROOT_DIR/dist/cli.js" "\$@"

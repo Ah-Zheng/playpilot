@@ -191,4 +191,33 @@ steps:
     expect(textReport).toContain('[FAIL]');
     expect(textReport).toContain('失敗現場留證');
   }, 30_000);
+
+  it('parses and executes screenshot step with mark option', async () => {
+    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+
+    const html = encodeURIComponent(
+      '<!doctype html><html><head><title>Mark Step</title></head><body><button id="go">Go</button></body></html>',
+    );
+    const outPath = path.join(tmpHome, 'step-marked.png');
+    const yaml = `
+name: 截圖標記步驟測試
+steps:
+  - open: "data:text/html;charset=utf-8,${html}"
+  - click: "#go"
+  - screenshot: { path: "${outPath}", fullPage: true, mark: true }
+`;
+    const script = parseTestScript(yaml, {});
+    expect(script.steps[2]).toEqual({
+      type: 'screenshot',
+      path: outPath,
+      fullPage: true,
+      mark: true,
+    });
+
+    const report = await executeTestScript(script, { scriptDir: tmpHome });
+    expect(report.ok).toBe(true);
+    expect(report.steps[2]?.details).toMatchObject({ path: outPath, marked: true });
+    const stat = await fs.stat(outPath);
+    expect(stat.size).toBeGreaterThan(0);
+  }, 30_000);
 });

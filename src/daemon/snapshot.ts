@@ -97,6 +97,15 @@ export async function captureSnapshot(page: Page, options: SnapshotOptions = {})
         return tag;
       };
 
+      const labelByFor = new Map<string, string>();
+      for (const label of document.querySelectorAll('label[for]')) {
+        const targetId = label.getAttribute('for');
+        const labelText = label.textContent?.trim();
+        if (targetId && labelText && !labelByFor.has(targetId)) {
+          labelByFor.set(targetId, labelText);
+        }
+      }
+
       const inferName = (el: Element): string => {
         const ariaLabel = el.getAttribute('aria-label')?.trim();
         if (ariaLabel) return ariaLabel;
@@ -112,8 +121,7 @@ export async function captureSnapshot(page: Page, options: SnapshotOptions = {})
 
         const id = el.getAttribute('id');
         if (id) {
-          const label = document.querySelector(`label[for="${CSS.escape(id)}"]`);
-          const labelText = label?.textContent?.trim();
+          const labelText = labelByFor.get(id);
           if (labelText) return labelText;
         }
 
@@ -134,22 +142,27 @@ export async function captureSnapshot(page: Page, options: SnapshotOptions = {})
       };
 
       const results: SnapshotElement[] = [];
+      const pendingRefs: Array<[Element, string]> = [];
       let counter = 0;
       let total = 0;
 
       for (const el of root.querySelectorAll(query)) {
         if (!isVisible(el)) continue;
-        const interactive = el.matches(interactiveSelector);
+        const interactive = onlyInteractive || el.matches(interactiveSelector);
+        // 超過上限且為互動元素時直接計數，略過昂貴的 inferName（含 innerText）
+        if (maxItems > 0 && counter >= maxItems) {
+          if (interactive || inferName(el)) {
+            total += 1;
+          }
+          continue;
+        }
         const name = inferName(el);
         if (!interactive && !name) continue;
 
         total += 1;
-        // 超過上限只計數、不編號，避免輸出過長
-        if (maxItems > 0 && counter >= maxItems) continue;
-
         counter += 1;
         const rawRef = `e${counter}`;
-        el.setAttribute(attr, rawRef);
+        pendingRefs.push([el, rawRef]);
 
         const tag = el.tagName.toLowerCase();
         const item: SnapshotElement = {
@@ -179,6 +192,11 @@ export async function captureSnapshot(page: Page, options: SnapshotOptions = {})
         }
 
         results.push(item);
+      }
+
+      // 批次寫入 ref 屬性，避免與迴圈內的版面讀取交錯造成 Layout Thrashing
+      for (const [el, rawRef] of pendingRefs) {
+        el.setAttribute(attr, rawRef);
       }
 
       return { elements: results, total };

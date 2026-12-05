@@ -7,12 +7,14 @@
 #   bash /path/to/shared/playpilot/get-playpilot.sh                   # 從共用資料夾安裝（自動以腳本所在目錄為來源）
 #
 # 參數：
-#   --from <url|dir>        發佈來源（HTTP(S) 網址、本機或掛載的目錄）
+#   --from <url|dir>        發佈來源（HTTPS 網址、本機或掛載的目錄）
 #   --full | --lite         版本（預設 lite，使用系統 Chrome / Edge）
 #   --version <x.y.z>       指定版本（預設讀取來源中的 LATEST）
+#   --allow-insecure-http   明確允許明文 http:// 來源（不建議，僅供受控內網使用）
 #   --uninstall             移除已安裝的 PlayPilot
 #
-# 環境變數：PLAYPILOT_DIST_URL、PLAYPILOT_VARIANT、PLAYPILOT_VERSION 對應上述參數；
+# 環境變數：PLAYPILOT_DIST_URL、PLAYPILOT_VARIANT、PLAYPILOT_VERSION、
+# PLAYPILOT_ALLOW_INSECURE_HTTP 對應上述參數；
 # install.sh 支援的 PLAYPILOT_INSTALL_DIR 等變數會直接傳遞下去。
 set -euo pipefail
 
@@ -38,13 +40,52 @@ detect_arch() {
   esac
 }
 
-# 依來源類型取得檔案：HTTP(S) 用 curl，其餘視為本機目錄
+# 依來源類型取得檔案：預設僅允許 HTTPS，明文 HTTP 需顯式 opt-in；其餘視為本機目錄
 fetch() {
-  local src="$1" name="$2" dest="$3"
+  local src="$1" name="$2" dest="$3" allow_http="${4:-0}"
   case "$src" in
-    http://*|https://*) curl -fSL --progress-bar "${src%/}/$name" -o "$dest" ;;
-    *) cp "${src%/}/$name" "$dest" ;;
+    https://*)
+      curl -fSL --proto '=https' --proto-redir '=https' --progress-bar "${src%/}/$name" -o "$dest"
+      ;;
+    http://*)
+      if [ "$allow_http" != "1" ]; then
+        fail "基於安全考量預設拒絕明文 HTTP 來源（$src）；請改用 https://，或加上 --allow-insecure-http 明確承擔風險"
+      fi
+      curl -fSL --proto '=http,https' --proto-redir '=http,https' --progress-bar "${src%/}/$name" -o "$dest"
+      ;;
+    *)
+      cp "${src%/}/$name" "$dest"
+      ;;
   esac
+}
+
+validate_version() {
+  local v="$1"
+  if [[ ! "$v" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$v" == *".."* ]]; then
+    fail "版本號格式不合法: $v"
+  fi
+}
+
+verify_sha256() {
+  local sha_file="$1" tar_file="$2" expected_name="$3"
+  local line expected_hash file_field actual_hash
+  line="$(head -n 1 "$sha_file" | tr -d '\r')"
+  [ -n "$line" ] || fail "校驗檔為空: $sha_file"
+  expected_hash="$(printf '%s\n' "$line" | awk '{print $1}')"
+  file_field="$(printf '%s\n' "$line" | awk '{print $2}')"
+  file_field="${file_field#\*}"
+  file_field="${file_field#./}"
+  if [[ ! "$expected_hash" =~ ^[0-9a-fA-F]{64}$ ]] || [ "$file_field" != "$expected_name" ]; then
+    fail "校驗檔格式異常或檔名不符（預期 ${expected_name}，收到 ${file_field:-<空>}）"
+  fi
+  actual_hash="$(shasum -a 256 "$tar_file" | awk '{print $1}')"
+  if [ "$(printf '%s' "$actual_hash" | tr 'A-F' 'a-f')" != "$(printf '%s' "$expected_hash" | tr 'A-F' 'a-f')" ]; then
+    fail "$expected_name SHA256 驗證失敗，檔案可能損毀或遭竄改"
+  fi
+}
+
+cleanup_tmp() {
+  [ -n "${tmp:-}" ] && rm -rf "$tmp"
 }
 
 main() {
@@ -53,15 +94,32 @@ main() {
   local src="${PLAYPILOT_DIST_URL:-$DEFAULT_DIST_URL}"
   local variant="${PLAYPILOT_VARIANT:-lite}"
   local version="${PLAYPILOT_VERSION:-}"
+  local allow_http="${PLAYPILOT_ALLOW_INSECURE_HTTP:-0}"
   local uninstall=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      --from) src="${2:-}"; shift 2 ;;
+      --from)
+        [ $# -ge 2 ] && [ -n "${2:-}" ] || fail "--from 需要指定發佈來源"
+        src="$2"
+        shift 2
+        ;;
       --full) variant=full; shift ;;
       --lite) variant=lite; shift ;;
-      --version) version="${2:-}"; shift 2 ;;
+      --version)
+        [ $# -ge 2 ] && [ -n "${2:-}" ] || fail "--version 需要指定版本號"
+        version="$2"
+        shift 2
+        ;;
+      --allow-insecure-http) allow_http=1; shift ;;
       --uninstall) uninstall=1; shift ;;
-      -h|--help) sed -n '2,16p' "${BASH_SOURCE[0]}" 2>/dev/null || echo "請參考 README 的「一鍵安裝」"; exit 0 ;;
+      -h|--help)
+        if [ -f "${BASH_SOURCE[0]:-}" ]; then
+          sed -n '2,18p' "${BASH_SOURCE[0]}"
+        else
+          echo "請參考 README 的「一鍵安裝」"
+        fi
+        exit 0
+        ;;
       *) fail "未知參數 $1" ;;
     esac
   done
@@ -79,16 +137,22 @@ main() {
   [ -n "$src" ] || fail "未指定發佈來源，請加上 --from <網址或目錄> 或設定 PLAYPILOT_DIST_URL"
   src="${src#file://}"
   case "$variant" in full|lite) ;; *) fail "版本只支援 full | lite" ;; esac
+  if [[ "$src" == http://* ]] && [ "$allow_http" = "1" ]; then
+    echo "警告: 正使用明文 HTTP 來源（${src}），傳輸過程無法防止中間人竄改" >&2
+  fi
 
-  # 須為全域變數：EXIT trap 在 main 返回後才執行，屆時區域變數已失效
+  # 須為全域變數：EXIT/INT/TERM trap 在 main 返回或中斷時仍能清理
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/playpilot-get.XXXXXX")"
-  trap 'rm -rf "${tmp:-}"' EXIT
+  trap cleanup_tmp EXIT
+  trap 'cleanup_tmp; exit 130' INT
+  trap 'cleanup_tmp; exit 143' TERM
 
   if [ -z "$version" ]; then
-    fetch "$src" LATEST "$tmp/LATEST" || fail "無法從 $src 讀取 LATEST，請確認來源或以 --version 指定版本"
+    fetch "$src" LATEST "$tmp/LATEST" "$allow_http" || fail "無法從 $src 讀取 LATEST，請確認來源或以 --version 指定版本"
     version="$(tr -d '[:space:]' < "$tmp/LATEST")"
     [ -n "$version" ] || fail "LATEST 內容為空"
   fi
+  validate_version "$version"
 
   local arch name
   arch="$(detect_arch)"
@@ -96,11 +160,11 @@ main() {
   [ "$variant" = "lite" ] && name="$name-lite"
 
   echo "==> 下載 ${name}（來源: ${src}）"
-  fetch "$src" "$name.tar.gz.sha256" "$tmp/$name.tar.gz.sha256" || fail "找不到 $name.tar.gz.sha256"
-  fetch "$src" "$name.tar.gz" "$tmp/$name.tar.gz" || fail "找不到 $name.tar.gz"
+  fetch "$src" "$name.tar.gz.sha256" "$tmp/$name.tar.gz.sha256" "$allow_http" || fail "找不到 $name.tar.gz.sha256"
+  fetch "$src" "$name.tar.gz" "$tmp/$name.tar.gz" "$allow_http" || fail "找不到 $name.tar.gz"
 
   echo "==> 驗證 SHA256"
-  (cd "$tmp" && shasum -a 256 -c "$name.tar.gz.sha256" >/dev/null) || fail "$name.tar.gz SHA256 驗證失敗，檔案可能損毀或遭竄改"
+  verify_sha256 "$tmp/$name.tar.gz.sha256" "$tmp/$name.tar.gz" "$name.tar.gz"
 
   tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
   bash "$tmp/$name/install.sh"

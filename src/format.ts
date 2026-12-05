@@ -33,7 +33,8 @@ export function shortenUrl(url: string, max: number): string {
 /** 解析 `--limit` 參數：0 表示不限制；非法值拋出可行動的錯誤 */
 export function parseLimit(raw: string | undefined, fallback: number): number {
   if (raw === undefined) return fallback;
-  const value = Number(raw);
+  const trimmed = raw.trim();
+  const value = trimmed.length === 0 ? Number.NaN : Number(trimmed);
   if (!Number.isInteger(value) || value < 0) {
     throw new Error(`--limit 必須是 >= 0 的整數（0 表示不限制），收到：${raw}`);
   }
