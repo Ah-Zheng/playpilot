@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { BROWSER_PREFERENCES, parseBrowserPreference, type BrowserPreference } from '@playpilot/shared';
+import {
+  BROWSER_PREFERENCES,
+  parseBrowserPreference,
+  parsePerfPreset,
+  PERF_PRESETS,
+  type BrowserPreference,
+} from '@playpilot/shared';
 import { initTestVault, runPlaywrightTests } from '@playpilot/test/runner';
 import { Command } from 'commander';
 import { ensureDaemon, isDaemonRunning, sendCommand, type StartDaemonOptions } from './client.js';
@@ -14,6 +20,8 @@ import {
   parseLimit,
   takeLast,
 } from './format.js';
+import { formatPerfText } from './perf/format.js';
+import { runPerfAudit, type PerfAuditOptions } from './perf/runner.js';
 import { formatDoctorText, getBrowsersPath, getPlayPilotVersion, getPlaywrightCliPath, runDoctor } from './doctor.js';
 import {
   applyClaudeSettings,
@@ -872,6 +880,83 @@ testCmd
       handleError(err);
     }
   });
+
+program
+  .command('perf <url>')
+  .description('獨立啟動乾淨瀏覽器採集網頁載入效能（CWV、LCP 歸因、Navigation、Resources、Long Tasks）')
+  .option('--preset <mode>', `裝置與節流預設檔：${PERF_PRESETS.join(' | ')}`, 'desktop')
+  .option('--runs <n>', '重複量測次數（1-20；>1 時自動取中位數並附各次明細）', '1')
+  .option('--wait-until <state>', '等待狀態：load | domcontentloaded | networkidle', 'load')
+  .option('--settle-ms <ms>', '達 waitUntil 後額外等待毫秒數，以收齊晚出現的 LCP 與 CLS', '1500')
+  .option('--timeout <ms>', '單次導覽逾時毫秒數', '30000')
+  .option('--top <n>', '瓶頸資源清單（最慢／最大／第三方網域／Long Tasks）各列前 N 筆', '10')
+  .option('--auth <name>', '載入已儲存的登入態（~/.playpilot/auth/<name>.json）')
+  .option('--browser <source>', `瀏覽器來源：${BROWSER_PREFERENCES.join(' | ')}（預設讀 PLAYPILOT_BROWSER，否則 auto）`)
+  .option('--coverage', '啟用 JS / CSS Coverage，分析未使用程式碼比例（會微幅增加量測開銷）', false)
+  .option('--filmstrip', '擷取載入過程關鍵影格截圖並存於 ~/.playpilot/perf/', false)
+  .option('--trace', '錄製 Chrome Performance Trace (.json) 並存於 ~/.playpilot/perf/', false)
+  .option('--full', '純文字輸出時不截斷長 URL', false)
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(
+    async (
+      url: string,
+      opts: {
+        preset: string;
+        runs: string;
+        waitUntil: string;
+        settleMs: string;
+        timeout: string;
+        top: string;
+        auth?: string;
+        browser?: string;
+        coverage: boolean;
+        filmstrip: boolean;
+        trace: boolean;
+        full: boolean;
+        json: boolean;
+      },
+    ) => {
+      try {
+        const waitUntil = opts.waitUntil as WaitUntilState;
+        if (waitUntil !== 'load' && waitUntil !== 'domcontentloaded' && waitUntil !== 'networkidle') {
+          throw new Error('--wait-until 只允許 load | domcontentloaded | networkidle');
+        }
+        const runs = Number(opts.runs);
+        const settleMs = Number(opts.settleMs);
+        const timeoutMs = Number(opts.timeout);
+        const top = Number(opts.top);
+        if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+          throw new Error('--timeout 必須為正整數毫秒');
+        }
+        const auditOpts: PerfAuditOptions = {
+          url,
+          preset: parsePerfPreset(opts.preset),
+          runs,
+          waitUntil,
+          settleMs,
+          timeoutMs,
+          top,
+          coverage: opts.coverage,
+          filmstrip: opts.filmstrip,
+          trace: opts.trace,
+        };
+        if (opts.auth !== undefined) {
+          auditOpts.authProfile = opts.auth;
+        }
+        if (opts.browser !== undefined) {
+          auditOpts.browser = parseBrowserPreference(opts.browser);
+        }
+        const report = await runPerfAudit(auditOpts);
+        if (opts.json) {
+          printJson(report);
+        } else {
+          process.stdout.write(`${formatPerfText(report, { full: opts.full })}\n`);
+        }
+      } catch (err) {
+        handleError(err);
+      }
+    },
+  );
 
 program
   .command('doctor')

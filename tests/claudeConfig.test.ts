@@ -54,6 +54,7 @@ describe('claudeConfig 與沙箱偵測', () => {
       'Bash(pp *)',
       'Read(~/.playpilot/screenshots/**)',
       'Read(~/.playpilot/test-results/**)',
+      'Read(~/.playpilot/perf/**)',
     ]);
     expect(first.added.permissionsDeny).toEqual(['Read(~/.playpilot/auth/**)']);
     expect(first.merged['theme']).toBe('dark');

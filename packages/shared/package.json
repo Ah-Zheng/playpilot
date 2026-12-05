@@ -1,6 +1,6 @@
 {
   "name": "@playpilot/shared",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Shared browser resolution, tracking collector, queue hook, and navigation guard utilities for PlayPilot.",
   "type": "module",
   "main": "./dist/index.js",

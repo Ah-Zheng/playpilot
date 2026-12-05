@@ -69,6 +69,21 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
 6. **收尾**：
    任務完成後若不需保留瀏覽器，執行 `playpilot stop` 釋放資源（未手動關閉時，Daemon 預設閒置 15 分鐘也會自動回收）。
 
+## 網頁載入效能分析（`perf`）
+
+需要分析網頁載入速度、Core Web Vitals 或找出載入緩慢的根因時，使用 `playpilot perf <url>`（獨立啟動乾淨無快取瀏覽器，不影響背景 Daemon）：
+
+```bash
+playpilot perf <url>                                  # 預設 desktop、1 次冷啟動量測
+playpilot perf <url> --preset mobile --runs 3 --json  # 手機 Slow 4G + 4x CPU，跑 3 次取中位數並輸出 JSON
+playpilot perf <url> --auth <profile> --wait-until networkidle
+playpilot perf <url> --coverage --filmstrip --trace   # 進階診斷：未使用 JS/CSS、載入關鍵影格、Chrome Trace
+```
+
+- 輸出包含：Core Web Vitals（TTFB / FCP / LCP / CLS 與評級）、LCP 元素與四階段拆解（TTFB / 載入延遲 / 下載 / 渲染延遲）、Navigation 階段、Main Thread Long Tasks（近似 TBT）、Resources 類型與 First-party／Third-party 統計、Render-blocking 資源、最慢請求與最大資源 Top N。
+- 進階診斷旗標（預設關閉以避免觀測開銷干擾純量測）：`--coverage`（JS/CSS 未使用比例）、`--filmstrip`（關鍵影格存於 `~/.playpilot/perf/`）、`--trace`（Chrome Performance Trace `.json` 存於 `~/.playpilot/perf/`，可拖入 DevTools Performance 面板分析火焰圖）。
+- 做正式分析或改善前後比對時，優先加 `--runs 3`（或 `5`）取中位數並用 `--json` 取得完整結構化數據，再依受眾需求產出分析報告。
+
 ## 登入態處理
 
 需要登入才能檢測的網站，**切勿要求使用者在對話中貼帳密**，改走手動登入保存流程：
@@ -116,7 +131,8 @@ macOS 上 Claude Code 的 Bash 沙箱（Seatbelt）會讓 Chromium 直接崩潰�
          "Bash(playpilot *)",
          "Bash(pp *)",
          "Read(~/.playpilot/screenshots/**)",
-         "Read(~/.playpilot/test-results/**)"
+         "Read(~/.playpilot/test-results/**)",
+         "Read(~/.playpilot/perf/**)"
        ],
        "deny": [
          "Read(~/.playpilot/auth/**)"

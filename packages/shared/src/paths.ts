@@ -112,6 +112,10 @@ export function getScreenshotsDir(): string {
   return path.join(getStateDir(), 'screenshots');
 }
 
+export function getPerfDir(): string {
+  return path.join(getStateDir(), 'perf');
+}
+
 export function getAuthDir(): string {
   return path.join(getStateDir(), 'auth');
 }

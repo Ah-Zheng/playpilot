@@ -103,6 +103,7 @@ export function getRequiredClaudeEntries(
       'Bash(pp *)',
       `Read(${base}/screenshots/**)`,
       `Read(${base}/test-results/**)`,
+      `Read(${base}/perf/**)`,
     ],
     permissionsDeny: [`Read(${base}/auth/**)`],
   };
