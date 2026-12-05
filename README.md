@@ -113,7 +113,8 @@ playpilot doctor
 ### 打包（維護者）
 
 ```bash
-pnpm package:macos                                  # 產出 arm64 / x64 × full / lite 共 4 個包
+pnpm package:macos                                  # 互動式 TUI 多選架構、版本與 --skip-build
+pnpm package:macos -- --all                         # 非互動產出 arm64 / x64 × full / lite 共 4 個包
 pnpm package:macos -- --arch arm64 --variant lite   # 只產出指定組合
 ```
 

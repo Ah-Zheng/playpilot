@@ -2,8 +2,9 @@
 # 產生 macOS 可攜包（內附 Node runtime，可選內附 Chromium），可簽章並送 Apple 公證。
 #
 # 用法：
-#   bash scripts/package-macos.sh [--arch arm64|x64]... [--variant full|lite]... [--skip-build]
-#   未指定 --arch / --variant 時產出全部組合（arm64、x64 × full、lite）。
+#   bash scripts/package-macos.sh [-i|--interactive] [--all] [--arch arm64|x64]... [--variant full|lite]... [--skip-build]
+#   在互動終端機未指定 --arch / --variant / --all 時，會自動開啟 TUI 多選介面；
+#   加上 --all 或在非互動環境（如 CI）執行時，預設產出全部組合（arm64、x64 × full、lite）。
 #
 # 環境變數：
 #   PLAYPILOT_NODE_VERSION     內附的 Node 版本（預設為目前 node 的版本，須 >= 26）
@@ -16,7 +17,8 @@
 #       以及一鍵安裝用的 release/get-playpilot.sh、release/LATEST
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/build"
 CACHE_DIR="$BUILD_DIR/cache"
 OUT_DIR="$ROOT_DIR/release"
@@ -25,22 +27,29 @@ APP_STAGE="$BUILD_DIR/app"
 ARCHES=()
 VARIANTS=()
 SKIP_BUILD=0
+FORCE_INTERACTIVE=0
+FORCE_ALL=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --arch) ARCHES+=("$2"); shift 2 ;;
-    --variant) VARIANTS+=("$2"); shift 2 ;;
+    --arch)
+      [ $# -ge 2 ] || { echo "錯誤: --arch 需要指定值（arm64 | x64）" >&2; exit 1; }
+      ARCHES+=("$2"); shift 2 ;;
+    --variant)
+      [ $# -ge 2 ] || { echo "錯誤: --variant 需要指定值（full | lite）" >&2; exit 1; }
+      VARIANTS+=("$2"); shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
+    -i|--interactive) FORCE_INTERACTIVE=1; shift ;;
+    --all) FORCE_ALL=1; shift ;;
     --) shift ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "錯誤: 未知參數 $1" >&2; exit 1 ;;
   esac
 done
-[ ${#ARCHES[@]} -eq 0 ] && ARCHES=(arm64 x64)
-[ ${#VARIANTS[@]} -eq 0 ] && VARIANTS=(full lite)
-for a in "${ARCHES[@]}"; do
+
+for a in "${ARCHES[@]+"${ARCHES[@]}"}"; do
   case "$a" in arm64|x64) ;; *) echo "錯誤: --arch 只支援 arm64 | x64" >&2; exit 1 ;; esac
 done
-for v in "${VARIANTS[@]}"; do
+for v in "${VARIANTS[@]+"${VARIANTS[@]}"}"; do
   case "$v" in full|lite) ;; *) echo "錯誤: --variant 只支援 full | lite" >&2; exit 1 ;; esac
 done
 
@@ -58,6 +67,47 @@ if [ "$(echo "$NODE_VERSION" | sed -E 's/^v([0-9]+).*/\1/')" -lt 26 ]; then
   exit 1
 fi
 VERSION="$(node -p "require('$ROOT_DIR/packages/cli/package.json').version")"
+
+SHOULD_TUI=0
+if [ "$FORCE_INTERACTIVE" = "1" ]; then
+  SHOULD_TUI=1
+elif [ "$FORCE_ALL" = "0" ] && [ ${#ARCHES[@]} -eq 0 ] && [ ${#VARIANTS[@]} -eq 0 ] && [ -t 0 ] && [ -t 2 ]; then
+  SHOULD_TUI=1
+fi
+
+if [ "$SHOULD_TUI" = "1" ]; then
+  TUI_ARGS=(
+    --version "$VERSION"
+    --node-version "$NODE_VERSION"
+    --sign-label "${SIGN_ID:-（不簽章）}"
+    --notary-label "${NOTARY_PROFILE:-（不公證）}"
+  )
+  if [ ${#ARCHES[@]} -gt 0 ]; then
+    TUI_ARGS+=(--default-arches "$(IFS=,; echo "${ARCHES[*]}")")
+  fi
+  if [ ${#VARIANTS[@]} -gt 0 ]; then
+    TUI_ARGS+=(--default-variants "$(IFS=,; echo "${VARIANTS[*]}")")
+  fi
+  if [ "$SKIP_BUILD" = "1" ]; then
+    TUI_ARGS+=(--skip-build)
+  fi
+
+  TUI_STATUS=0
+  TUI_OUTPUT="$(node "$SCRIPT_DIR/package-macos-tui.mjs" "${TUI_ARGS[@]}")" || TUI_STATUS=$?
+  if [ "$TUI_STATUS" -eq 130 ]; then
+    echo "已取消打包。"
+    exit 0
+  elif [ "$TUI_STATUS" -ne 0 ]; then
+    exit "$TUI_STATUS"
+  fi
+  eval "$TUI_OUTPUT"
+  ARCHES=("${TUI_ARCHES[@]}")
+  VARIANTS=("${TUI_VARIANTS[@]}")
+  SKIP_BUILD="$TUI_SKIP_BUILD"
+fi
+
+[ ${#ARCHES[@]} -eq 0 ] && ARCHES=(arm64 x64)
+[ ${#VARIANTS[@]} -eq 0 ] && VARIANTS=(full lite)
 
 echo "==> PlayPilot ${VERSION}，Node ${NODE_VERSION}，架構: ${ARCHES[*]}，版本: ${VARIANTS[*]}"
 echo "    簽章: ${SIGN_ID:-（不簽章）}；公證: ${NOTARY_PROFILE:-（不公證）}"
