@@ -16,6 +16,11 @@ import {
 } from './format.js';
 import { formatDoctorText, getBrowsersPath, getPlayPilotVersion, getPlaywrightCliPath, runDoctor } from './doctor.js';
 import {
+  applyClaudeSettings,
+  formatApplyClaudeSettingsText,
+  type ClaudeConfigScope,
+} from './claudeConfig.js';
+import {
   parseViewportArgs,
   type ActionResultData,
   type AuthDeleteData,
@@ -870,7 +875,7 @@ testCmd
 
 program
   .command('doctor')
-  .description('檢查執行環境：Node、瀏覽器來源、狀態目錄與 daemon')
+  .description('檢查執行環境：Node、瀏覽器來源、狀態目錄、daemon 與 Claude Code 設定')
   .option('--json', '以 JSON 格式輸出', false)
   .action(async (opts: { json: boolean }) => {
     try {
@@ -882,6 +887,31 @@ program
       }
       if (!report.ok) {
         process.exitCode = 1;
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+program
+  .command('setup-claude')
+  .description('自動在 Claude Code 設定檔補齊 PlayPilot 所需的沙箱排除與權限設定')
+  .option('--scope <scope>', '寫入範圍：user（~/.claude/settings.json）或 project（.claude/settings.local.json）', 'user')
+  .option('--dry-run', '僅預覽將新增的設定，不實際寫入檔案', false)
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (opts: { scope: string; dryRun: boolean; json: boolean }) => {
+    try {
+      if (opts.scope !== 'user' && opts.scope !== 'project') {
+        throw new Error('--scope 只允許 user 或 project');
+      }
+      const result = await applyClaudeSettings({
+        scope: opts.scope as ClaudeConfigScope,
+        dryRun: opts.dryRun,
+      });
+      if (opts.json) {
+        printJson(result);
+      } else {
+        process.stdout.write(`${formatApplyClaudeSettingsText(result)}\n`);
       }
     } catch (err) {
       handleError(err);

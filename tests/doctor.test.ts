@@ -107,4 +107,23 @@ describe('doctor / client / server CLI helpers', () => {
     await fs.writeFile(getDaemonErrorPath(), '找不到可用瀏覽器\n', { mode: 0o600 });
     expect(await readDaemonError()).toBe('找不到可用瀏覽器');
   });
+
+  it('runDoctor 在 ~/.claude 存在但缺少設定時回報 warn，並提示 playpilot setup-claude', async () => {
+    const fakeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'playpilot-home-'));
+    try {
+      await fs.mkdir(path.join(fakeHome, '.claude'), { recursive: true });
+      await fs.writeFile(path.join(fakeHome, '.claude', 'settings.json'), '{}', 'utf8');
+
+      const report = await runDoctor({
+        homeDir: fakeHome,
+        managedPath: path.join(fakeHome, 'no-managed.json'),
+      });
+      const claudeCheck = report.checks.find((c) => c.name === 'claude settings');
+      expect(claudeCheck).toBeDefined();
+      expect(claudeCheck?.level).toBe('warn');
+      expect(claudeCheck?.detail).toContain('playpilot setup-claude');
+    } finally {
+      await fs.rm(fakeHome, { recursive: true, force: true });
+    }
+  });
 });

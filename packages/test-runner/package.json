@@ -1,6 +1,6 @@
 {
   "name": "@playpilot/test",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Standalone Playwright Test runner and { pilot } fixture for PlayPilot test vaults.",
   "type": "module",
   "main": "./dist/index.js",

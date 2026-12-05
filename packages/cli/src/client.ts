@@ -24,18 +24,42 @@ export interface StartDaemonOptions {
   cursor?: boolean;
 }
 
-export function isDaemonRunning(): Promise<boolean> {
+const SANDBOX_ERROR_PATTERNS = [
+  /Operation not permitted/i,
+  /MachPortRendezvousServer/i,
+  /ProcessSingleton/i,
+  /Failed to bind\(\)/i,
+  /Permission denied \(1100\)/i,
+  /\bEPERM\b/,
+];
+
+export const SANDBOX_HINT =
+  '偵測到可能處於 Claude Code 沙箱內（瀏覽器與 daemon 無法在沙箱中執行）。請在終端機執行 `playpilot setup-claude` 套用排除設定並重開 Claude Code，且避免與 |、cd && 等不在排除清單的指令串接。';
+
+export function isSandboxErrorText(text: string): boolean {
+  return SANDBOX_ERROR_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+export function probeDaemonSocket(): Promise<'running' | 'not_running' | 'eperm'> {
   const socketPath = getSocketPath();
-  return new Promise<boolean>((resolve) => {
+  return new Promise<'running' | 'not_running' | 'eperm'>((resolve) => {
     const client = net.createConnection({ path: socketPath });
     client.once('connect', () => {
       client.end();
-      resolve(true);
+      resolve('running');
     });
-    client.once('error', () => {
-      resolve(false);
+    client.once('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EPERM' || err.code === 'EACCES') {
+        resolve('eperm');
+      } else {
+        resolve('not_running');
+      }
     });
   });
+}
+
+export async function isDaemonRunning(): Promise<boolean> {
+  return (await probeDaemonSocket()) === 'running';
 }
 
 async function cleanupStaleFiles(): Promise<void> {
@@ -133,8 +157,12 @@ async function acquireStartLock(deadline: number): Promise<(() => Promise<void>)
 }
 
 export async function ensureDaemon(options: StartDaemonOptions = {}): Promise<{ started: boolean }> {
-  if (await isDaemonRunning()) {
+  const probe = await probeDaemonSocket();
+  if (probe === 'running') {
     return { started: false };
+  }
+  if (probe === 'eperm') {
+    throw new Error(`無法連線至 PlayPilot daemon socket（EPERM）。${SANDBOX_HINT}`);
   }
 
   const deadline = Date.now() + 15_000;
@@ -170,7 +198,9 @@ export async function ensureDaemon(options: StartDaemonOptions = {}): Promise<{ 
         return { started: true };
       }
       if (exited) {
-        throw new Error(`PlayPilot daemon 啟動失敗: ${await readDaemonError()}`);
+        const daemonErr = await readDaemonError();
+        const hint = isSandboxErrorText(daemonErr) ? `\n${SANDBOX_HINT}` : '';
+        throw new Error(`PlayPilot daemon 啟動失敗: ${daemonErr}${hint}`);
       }
       await new Promise((r) => setTimeout(r, 150));
     }
@@ -241,6 +271,8 @@ export async function sendCommand<T = unknown>(
         clearTimeout(timer);
         if (err.code === 'ENOENT' || err.code === 'ECONNREFUSED') {
           reject(new Error('PlayPilot 尚未啟動，請先執行 playpilot start'));
+        } else if (err.code === 'EPERM' || err.code === 'EACCES') {
+          reject(new Error(`無法連線至 PlayPilot daemon socket（${err.code}）。${SANDBOX_HINT}`));
         } else {
           reject(err);
         }

@@ -39,7 +39,8 @@ lite 版如果找不到 Chrome 或 Edge，執行 `playpilot install-browser` 下
 **裝完之後**
 
 - 確認 `~/.local/bin` 在 `PATH` 裡，再執行 `playpilot doctor` 檢查環境。
-- **重開 Claude Code**，Skill 才會載入（已自動連結到 `~/.claude/skills/playpilot`）。
+- **在 Claude Code 沙箱環境使用**：執行 `playpilot setup-claude`（或在安裝時加上 `--configure-claude`），會自動備份並安全合併 `~/.claude/settings.json` 所需的沙箱排除與權限設定（不開放 `~/.playpilot/auth/**`）。
+- **重開 Claude Code**，Skill 與設定才會載入（已自動連結到 `~/.claude/skills/playpilot`）。
 - 使用其他 AI 工具時，把 `~/.local/share/playpilot/current/app/skills/playpilot/SKILL.md` 放到該工具讀取 Skill 的位置。
 - 移除：`~/.local/share/playpilot/current/install.sh --uninstall`（會保留 `~/.playpilot` 內的登入態）。
 
@@ -146,7 +147,8 @@ playpilot open https://example.com
 playpilot status
 playpilot stop
 playpilot start --browser chrome # 改用系統 Google Chrome（auto | bundled | chrome | msedge）
-playpilot doctor                 # 檢查 Node、瀏覽器來源、狀態目錄與 daemon
+playpilot doctor                 # 檢查 Node、瀏覽器來源、狀態目錄、daemon 與 Claude Code 設定
+playpilot setup-claude           # 自動補齊 ~/.claude/settings.json 沙箱排除與權限（支援 --dry-run / --scope project）
 playpilot install-browser        # 下載 Playwright Chromium（lite 版或缺少瀏覽器時，加 --force 強制重裝）
 ```
 
@@ -201,6 +203,19 @@ playpilot auth load work         # 載入登入態
 playpilot auth list              # 列出已儲存的登入態名稱
 playpilot auth delete work       # 刪除指定登入態
 ```
+
+### 安全護欄（企業／沙箱環境建議）
+
+- **預設內建**：`playpilot upload` 永遠阻擋上傳敏感目錄（`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.kube`、`~/.claude`、`~/.gemini`、`~/.playpilot/auth`、`/etc`）與敏感檔名（`.env`、`*.pem`、`*.key`、`id_rsa*` 等），並會先解析 symlink 真實路徑。
+- **政策設定檔（`~/.playpilot/policy.json`）**（亦可用環境變數 `PLAYPILOT_ALLOWED_ORIGINS`、`PLAYPILOT_UPLOAD_ROOTS`、`PLAYPILOT_DISABLE_EVAL=1` 覆蓋）：
+  ```json
+  {
+    "allowedOrigins": ["localhost", "127.0.0.1", "*.staging.example.com"],
+    "uploadRoots": ["~/Documents/projects"],
+    "disableEval": false
+  }
+  ```
+  設定 `allowedOrigins` 後，`playpilot open`、瀏覽器內的所有網路請求（含 `fetch`／導覽）以及 `pp test` 都會只放行白名單內的網域；可用 `playpilot doctor` 確認目前生效的安全政策。
 
 除 `install-browser` 外，所有指令皆支援 `--json` 輸出結構化 JSON。
 

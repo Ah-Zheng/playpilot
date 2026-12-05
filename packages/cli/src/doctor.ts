@@ -4,9 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { isDaemonRunning } from './client.js';
+import { inspectClaudeConfig } from './claudeConfig.js';
 import {
   BROWSER_ENV_VAR,
   getLaunchCandidates,
+  loadSecurityPolicy,
   parseBrowserPreference,
   type BrowserPreference,
   type BrowserSource,
@@ -89,7 +91,12 @@ export function getPlaywrightCliPath(): string {
   return path.join(path.dirname(require.resolve('playwright/package.json')), 'cli.js');
 }
 
-export async function runDoctor(): Promise<DoctorReport> {
+export interface RunDoctorOptions {
+  homeDir?: string;
+  managedPath?: string;
+}
+
+export async function runDoctor(options: RunDoctorOptions = {}): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [];
 
   const rawBrowserEnv = process.env[BROWSER_ENV_VAR];
@@ -158,6 +165,107 @@ export async function runDoctor(): Promise<DoctorReport> {
     level: 'ok',
     detail: (await isDaemonRunning()) ? '執行中' : '未啟動',
   });
+
+  try {
+    const policyOpts: { stateDir?: string; homeDir?: string } = { stateDir };
+    if (options.homeDir !== undefined) policyOpts.homeDir = options.homeDir;
+    const policy = await loadSecurityPolicy(policyOpts);
+    const parts: string[] = [];
+    parts.push(
+      policy.allowedOrigins.length > 0
+        ? `allowedOrigins=${policy.allowedOrigins.join(', ')}`
+        : 'allowedOrigins=未限制（可用 ~/.playpilot/policy.json 或 PLAYPILOT_ALLOWED_ORIGINS 限縮網域）',
+    );
+    if (policy.uploadRoots.length > 0) {
+      parts.push(`uploadRoots=${policy.uploadRoots.join(', ')}`);
+    } else {
+      parts.push('upload=已啟用敏感路徑黑名單');
+    }
+    if (policy.disableEval) {
+      parts.push('eval=已停用');
+    }
+    checks.push({
+      name: 'security policy',
+      level: 'ok',
+      detail: parts.join('；'),
+    });
+  } catch (err: unknown) {
+    checks.push({
+      name: 'security policy',
+      level: 'error',
+      detail: (err as Error).message,
+    });
+  }
+
+  const claudeInspectOpts: { homeDir?: string; stateDir?: string; managedPath?: string } = { stateDir };
+  if (options.homeDir !== undefined) claudeInspectOpts.homeDir = options.homeDir;
+  if (options.managedPath !== undefined) claudeInspectOpts.managedPath = options.managedPath;
+  const claude = await inspectClaudeConfig(claudeInspectOpts);
+
+  if (!claude.claudeDirExists) {
+    checks.push({
+      name: 'claude settings',
+      level: 'ok',
+      detail: '未偵測到 ~/.claude（若未使用 Claude Code 可略過）',
+    });
+  } else if (claude.parseError) {
+    checks.push({
+      name: 'claude settings',
+      level: 'warn',
+      detail: claude.parseError,
+    });
+  } else if (!claude.settingsExists) {
+    checks.push({
+      name: 'claude settings',
+      level: 'warn',
+      detail: `尚未建立 ${claude.settingsPath}（建議執行 playpilot setup-claude 補齊沙箱排除與權限設定）`,
+    });
+  } else {
+    const missingGroups: string[] = [];
+    if (claude.missingExcludedCommands.length > 0) {
+      missingGroups.push(`sandbox.excludedCommands 缺少 ${claude.missingExcludedCommands.join(', ')}`);
+    }
+    if (claude.missingPermissionsAllow.length > 0) {
+      missingGroups.push(`permissions.allow 缺少 ${claude.missingPermissionsAllow.join(', ')}`);
+    }
+    if (claude.missingAllowUnixSockets.length > 0) {
+      missingGroups.push(`sandbox.network.allowUnixSockets 缺少 ${claude.missingAllowUnixSockets.join(', ')}`);
+    }
+    if (claude.missingPermissionsDeny.length > 0) {
+      missingGroups.push(`permissions.deny 缺少 ${claude.missingPermissionsDeny.join(', ')}`);
+    }
+    if (missingGroups.length > 0) {
+      checks.push({
+        name: 'claude settings',
+        level: 'warn',
+        detail: `${missingGroups.join('；')}（可執行 playpilot setup-claude 自動補齊）`,
+      });
+    } else {
+      checks.push({
+        name: 'claude settings',
+        level: 'ok',
+        detail: `${claude.settingsPath} 已設定沙箱排除與權限`,
+      });
+    }
+  }
+
+  if (claude.managed.exists) {
+    if (claude.managed.error) {
+      checks.push({ name: 'claude managed', level: 'warn', detail: claude.managed.error });
+    } else if (claude.managed.warnings.length > 0) {
+      checks.push({
+        name: 'claude managed',
+        level: 'warn',
+        detail: claude.managed.warnings.join('；'),
+      });
+    } else {
+      checks.push({
+        name: 'claude managed',
+        level: 'ok',
+        detail: `已偵測到 ${claude.managed.path}，未見與 PlayPilot 衝突的沙箱鎖定`,
+      });
+    }
+  }
 
   return {
     ok: checks.every((c) => c.level !== 'error'),

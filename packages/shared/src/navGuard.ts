@@ -115,7 +115,7 @@ export async function attachNavGuard(
         return;
       }
     }
-    await route.continue();
+    await route.fallback();
   });
 
   page.on('popup', (popup) => {

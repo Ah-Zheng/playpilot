@@ -80,3 +80,9 @@ pp test <targets...> \
 - **探索頁面、確認 selector、手動登入存檔（`pp auth save`）、臨時查埋點**：用 `playpilot` 互動指令。
 - **可重複執行的回歸測試與自動化驗收**：寫成 `.spec.ts` 存入知識庫，用 `pp test --json` 執行。
 - 失敗時會自動保留失敗截圖於 `~/.playpilot/test-results/` 並在報告中列出路徑，可直接用讀檔工具檢視截圖定位問題。
+
+## 在 Claude Code 沙箱中使用
+
+`pp test` 會直接啟動瀏覽器進程，在 macOS Claude Code 沙箱內會因 Seatbelt 限制失敗。請使用者在終端機執行 `playpilot setup-claude`（自動寫入 `sandbox.excludedCommands` 與 `Read(~/.playpilot/test-results/**)` 等權限）後重開 Claude Code；執行 `pp test` 時避免與 `|`、`cd &&` 等不在排除清單的指令串接，否則整串命令會落回沙箱而失敗。
+
+若環境設定了 `~/.playpilot/policy.json` 或 `PLAYPILOT_ALLOWED_ORIGINS` 網域白名單，`pp test` 的 `{ pilot }` fixture 也會同步套用並封鎖白名單以外的請求。

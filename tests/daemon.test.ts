@@ -582,4 +582,50 @@ describe('PlayPilot daemon integration', () => {
     const shot = await sendCommand<ScreenshotData>({ action: 'screenshot', mark: true });
     expect(shot.marked).toBe(true);
   }, 30_000);
+
+  it('enforces allowedOrigins, upload sensitive-path guard, and disableEval in daemon', async () => {
+    const origAllowed = process.env['PLAYPILOT_ALLOWED_ORIGINS'];
+    const origDisableEval = process.env['PLAYPILOT_DISABLE_EVAL'];
+    process.env['PLAYPILOT_ALLOWED_ORIGINS'] = '127.0.0.1';
+    process.env['PLAYPILOT_DISABLE_EVAL'] = '1';
+
+    try {
+      testServer = http.createServer((_req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<!doctype html><html><head><title>Sec</title></head><body><input id="f" type="file" /></body></html>');
+      });
+      const port = await new Promise<number>((resolve) => {
+        testServer!.listen(0, '127.0.0.1', () => {
+          const addr = testServer!.address();
+          resolve(typeof addr === 'object' && addr ? addr.port : 0);
+        });
+      });
+
+      daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+
+      // 白名單內的 127.0.0.1 可開啟
+      const okOpen = await sendCommand<OpenData>({ action: 'open', url: `http://127.0.0.1:${port}/` });
+      expect(okOpen.title).toBe('Sec');
+
+      // 白名單外的網域直接封鎖
+      await expect(sendCommand({ action: 'open', url: 'https://example.com/' })).rejects.toThrow(
+        /安全政策已封鎖目標網址/,
+      );
+
+      // disableEval 生效
+      await expect(sendCommand({ action: 'eval', expression: '1 + 1' })).rejects.toThrow(/eval 指令已被安全政策停用/);
+
+      // 敏感檔 .env 上傳被拒
+      const envFile = path.join(tmpHome, '.env');
+      await fs.writeFile(envFile, 'SECRET=1', 'utf8');
+      await expect(sendCommand({ action: 'upload', target: '#f', files: [envFile] })).rejects.toThrow(
+        /疑似機密檔案/,
+      );
+    } finally {
+      if (origAllowed === undefined) delete process.env['PLAYPILOT_ALLOWED_ORIGINS'];
+      else process.env['PLAYPILOT_ALLOWED_ORIGINS'] = origAllowed;
+      if (origDisableEval === undefined) delete process.env['PLAYPILOT_DISABLE_EVAL'];
+      else process.env['PLAYPILOT_DISABLE_EVAL'] = origDisableEval;
+    }
+  }, 30_000);
 });

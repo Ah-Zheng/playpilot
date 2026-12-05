@@ -3,6 +3,8 @@ import {
   attachNavGuard,
   attachQueueBinding,
   EventCollector,
+  isUrlAllowed,
+  loadSecurityPolicy,
   watchQueuesOnContext,
   type ConsoleEntry,
   type ConsoleFilterLevel,
@@ -42,6 +44,18 @@ export interface PilotFixture {
 
 export const test = base.extend<{ pilot: PilotFixture }>({
   pilot: async ({ context, page }, use) => {
+    const securityPolicy = await loadSecurityPolicy();
+    if (securityPolicy.allowedOrigins.length > 0) {
+      const allowedOrigins = securityPolicy.allowedOrigins;
+      await context.route('**/*', async (route) => {
+        if (!isUrlAllowed(route.request().url(), allowedOrigins)) {
+          await route.abort('blockedbyclient');
+          return;
+        }
+        await route.fallback();
+      });
+    }
+
     const collector = new EventCollector();
     collector.attach(page);
 

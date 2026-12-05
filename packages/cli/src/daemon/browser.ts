@@ -2,14 +2,19 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright';
 import {
+  assertUploadPathAllowed,
+  assertUrlAllowed,
   attachNavGuard,
   attachQueueBinding,
   EventCollector,
   installQueueHookInPage,
+  isUrlAllowed,
   launchWithFallback,
+  loadSecurityPolicy,
   watchQueuesOnContext,
   type BrowserPreference,
   type BrowserSource,
+  type SecurityPolicy,
 } from '@playpilot/shared';
 import {
   getAuthDir,
@@ -63,6 +68,12 @@ export class BrowserSession {
   private readonly watchedQueues = new Set<string>();
   private interceptConfig: InterceptConfig = { navigation: 'off', popup: 'off' };
   private allowExplicitNavigation = false;
+  private securityPolicy: SecurityPolicy = {
+    allowedOrigins: [],
+    uploadRoots: [],
+    disableEval: false,
+    policyPath: null,
+  };
 
   private async createContextAndPage(storageStatePath?: string): Promise<void> {
     if (!this.browser) {
@@ -78,6 +89,17 @@ export class BrowserSession {
       contextOptions.storageState = storageStatePath;
     }
     this.context = await this.browser.newContext(contextOptions);
+    if (this.securityPolicy.allowedOrigins.length > 0) {
+      const allowedOrigins = this.securityPolicy.allowedOrigins;
+      await this.context.route('**/*', async (route) => {
+        const reqUrl = route.request().url();
+        if (!isUrlAllowed(reqUrl, allowedOrigins)) {
+          await route.abort('blockedbyclient');
+          return;
+        }
+        await route.fallback();
+      });
+    }
     await attachQueueBinding(this.context, this.collector);
     for (const queueName of this.watchedQueues) {
       await this.context.addInitScript(installQueueHookInPage, queueName);
@@ -98,6 +120,7 @@ export class BrowserSession {
     if (this.browser) {
       return;
     }
+    this.securityPolicy = await loadSecurityPolicy();
     let storageStatePath: string | undefined;
     if (options.authProfile) {
       const candidate = getAuthFilePath(options.authProfile);
@@ -164,6 +187,7 @@ export class BrowserSession {
   }
 
   async open(url: string, waitUntil: WaitUntilState = 'load'): Promise<OpenData> {
+    assertUrlAllowed(url, this.securityPolicy);
     const page = this.ensurePage();
     this.lastActionPoint = null;
     const before = this.collector.getCounts();
@@ -215,9 +239,12 @@ export class BrowserSession {
     if (files.length === 0) {
       throw new Error('upload 指令至少需要指定一個檔案路徑');
     }
-    const resolvedFiles = files.map((f) => path.resolve(f));
-    for (const filePath of resolvedFiles) {
-      await this.ensureFileExists(filePath, `找不到欲上傳的檔案: ${filePath}`);
+    const resolvedFiles: string[] = [];
+    for (const rawFile of files) {
+      const candidate = path.resolve(rawFile);
+      const safePath = await assertUploadPathAllowed(candidate, this.securityPolicy);
+      await this.ensureFileExists(safePath, `找不到欲上傳的檔案: ${candidate}`);
+      resolvedFiles.push(safePath);
     }
     return this.withActionSummary(async (page) => {
       const locator = await resolveLocator(page, target);
@@ -266,6 +293,9 @@ export class BrowserSession {
   }
 
   async evaluate(expression: string): Promise<EvalData> {
+    if (this.securityPolicy.disableEval) {
+      throw new Error('eval 指令已被安全政策停用（disableEval=true / PLAYPILOT_DISABLE_EVAL=1）');
+    }
     const page = this.ensurePage();
     const result = await page.evaluate((expr: string) => {
       const evaluated = (0, eval)(`(${expr})`);

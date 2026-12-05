@@ -102,13 +102,29 @@ macOS 上 Claude Code 的 Bash 沙箱（Seatbelt）會讓 Chromium 直接崩潰�
 
 調整沙箱的檔案或網路權限都解決不了，必須把 playpilot 排除在沙箱外。
 
-1. **請使用者設定**：在 Claude Code 的 `settings.json` 加入下列設定。設定檔受保護，Agent 不可自行修改：
+1. **請使用者設定**：請使用者在終端機執行 `playpilot setup-claude`（可先加 `--dry-run` 預覽，或加 `--scope project` 寫入專案的 `.claude/settings.local.json`），會自動備份原檔並安全合併下列設定。設定檔受保護，Agent 不可自行修改：
    ```json
-   "sandbox": {
-     "excludedCommands": ["playpilot *", "pp *"]
+   {
+     "sandbox": {
+       "excludedCommands": ["playpilot *", "pp *"],
+       "network": {
+         "allowUnixSockets": ["~/.playpilot/daemon.sock"]
+       }
+     },
+     "permissions": {
+       "allow": [
+         "Bash(playpilot *)",
+         "Bash(pp *)",
+         "Read(~/.playpilot/screenshots/**)",
+         "Read(~/.playpilot/test-results/**)"
+       ],
+       "deny": [
+         "Read(~/.playpilot/auth/**)"
+       ]
+     }
    }
    ```
-   被排除的指令會在沙箱外執行，Daemon 與瀏覽器也不受沙箱保護；要不要這樣做，由使用者決定。
+   被排除的指令會在沙箱外執行，Daemon 與瀏覽器也不受沙箱保護；要不要這樣做，由使用者決定。設定完成後需重開 Claude Code，可用 `playpilot doctor` 確認設定狀態與組織 `managed-settings.json` 是否衝突。
 2. **串接時每一段都必須符合 `excludedCommands`**：沙箱套用在整個 Bash 呼叫上，用 `&&`、`;`、`|` 串接時，只要有任何一段不在清單內，整串都會留在沙箱內執行而失敗。常見的例子有 `head`、`tail`、`cd`、`> file`、`$(...)`。playpilot 本身的輸出已經很精簡，不需要再接 pipe 截斷：
    ```bash
    # ✅ 每一段都是 playpilot
@@ -127,3 +143,4 @@ macOS 上 Claude Code 的 Bash 沙箱（Seatbelt）會讓 Chromium 直接崩潰�
 - `--limit 0` 與 `--full` 會輸出完整內容，只在預設摘要不足以定位問題時使用。
 - 需要程式解析時為指令加上 `--json`（單行 JSON；`console`、`network`、`check` 同樣受 `--limit` 限制）。
 - 嚴禁讀取、印出或提交 `~/.playpilot/auth/*.json` 的內容（內含敏感 Cookie／Token）。
+- **安全護欄**：`upload` 預設禁止上傳敏感目錄（`~/.ssh`、`~/.aws`、`~/.claude`、`~/.playpilot/auth`、`/etc` 等）與敏感檔名（`.env`、`*.pem`、`*.key` 等）。企業環境可在 `~/.playpilot/policy.json` 或環境變數設定網域白名單（`PLAYPILOT_ALLOWED_ORIGINS`）、上傳允許目錄（`PLAYPILOT_UPLOAD_ROOTS`）與停用 `eval`（`PLAYPILOT_DISABLE_EVAL=1`）；若遇安全政策封鎖，應回報使用者而非嘗試繞過。

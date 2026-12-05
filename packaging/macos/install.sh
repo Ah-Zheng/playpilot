@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # PlayPilot 可攜包安裝腳本（隨包附帶）。
-#   ./install.sh              安裝或升級
-#   ./install.sh --uninstall  移除程式與連結（保留 ~/.playpilot 狀態與登入態）
+#   ./install.sh                     安裝或升級
+#   ./install.sh --configure-claude  安裝並自動設定 ~/.claude/settings.json
+#   ./install.sh --uninstall         移除程式與連結（保留 ~/.playpilot 狀態與登入態）
 #
 # 環境變數：
 #   PLAYPILOT_INSTALL_DIR      安裝目錄（預設 ~/.local/share/playpilot）
 #   PLAYPILOT_BIN_DIR          指令連結目錄（預設 ~/.local/bin）
 #   PLAYPILOT_SKIP_SKILL_LINK  設為 1 時不連結 Claude / Gemini Skill
+#   PLAYPILOT_CONFIGURE_CLAUDE 設為 1 時自動執行 playpilot setup-claude
 #   PLAYPILOT_KEEP_OLD         設為 1 時保留舊版本目錄
 set -euo pipefail
 
@@ -153,15 +155,41 @@ install() {
     echo "    若都沒有請執行 playpilot install-browser 下載 Chromium"
   fi
 
+  if [ -d "$HOME/.claude" ]; then
+    if [ "${PLAYPILOT_CONFIGURE_CLAUDE:-0}" = "1" ]; then
+      echo ""
+      echo "==> 設定 Claude Code（~/.claude/settings.json）"
+      "$BIN_DIR/playpilot" setup-claude || true
+    elif [ -t 0 ] && [ -t 1 ]; then
+      echo ""
+      local reply=""
+      read -r -p "偵測到 Claude Code，是否自動設定 ~/.claude/settings.json（沙箱排除與權限）？[y/N] " reply || true
+      case "$reply" in
+        [yY]|[yY][eE][sS])
+          "$BIN_DIR/playpilot" setup-claude || true
+          ;;
+        *)
+          echo "    略過 Claude Code 設定；日後可執行 playpilot setup-claude 自動補齊"
+          ;;
+      esac
+    else
+      echo "    提示: 若在 Claude Code 沙箱環境使用，請執行 playpilot setup-claude 自動補齊 ~/.claude/settings.json"
+    fi
+  fi
+
   echo ""
   "$BIN_DIR/playpilot" doctor || true
 }
 
 case "${1:-}" in
   --uninstall) uninstall ;;
+  --configure-claude)
+    PLAYPILOT_CONFIGURE_CLAUDE=1
+    install
+    ;;
   "") install ;;
   *)
-    echo "用法: $0 [--uninstall]" >&2
+    echo "用法: $0 [--configure-claude | --uninstall]" >&2
     exit 1
     ;;
 esac

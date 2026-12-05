@@ -77,6 +77,28 @@ if [ "${PLAYPILOT_SKIP_SKILL_LINK:-0}" != "1" ]; then
   fi
 fi
 
+if [ -d "$HOME/.claude" ]; then
+  if [ "${PLAYPILOT_CONFIGURE_CLAUDE:-0}" = "1" ]; then
+    echo ""
+    echo "==> 設定 Claude Code（~/.claude/settings.json）"
+    "$BIN_DIR/playpilot" setup-claude || true
+  elif [ -t 0 ] && [ -t 1 ]; then
+    echo ""
+    reply=""
+    read -r -p "偵測到 Claude Code，是否自動設定 ~/.claude/settings.json（沙箱排除與權限）？[y/N] " reply || true
+    case "$reply" in
+      [yY]|[yY][eE][sS])
+        "$BIN_DIR/playpilot" setup-claude || true
+        ;;
+      *)
+        echo "    略過 Claude Code 設定；日後可執行 playpilot setup-claude 自動補齊"
+        ;;
+    esac
+  else
+    echo "    提示: 若在 Claude Code 沙箱環境使用，請執行 playpilot setup-claude 自動補齊 ~/.claude/settings.json"
+  fi
+fi
+
 echo ""
 echo "PlayPilot 安裝完成！版本: $("$BIN_DIR/playpilot" --version)"
 echo "試跑看看: playpilot open https://example.com && playpilot check && playpilot stop"
