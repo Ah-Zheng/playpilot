@@ -7,7 +7,7 @@ import type {
   InterceptedNavEntry,
   NetworkEntry,
   QueueEventEntry,
-} from '../protocol.js';
+} from './types.js';
 
 const MAX_ENTRIES = 500;
 
@@ -84,7 +84,10 @@ export function parseGa4CollectRequest(
 
   if (postData && postData.trim().length > 0) {
     const entries: Omit<Ga4EventEntry, 'timestamp'>[] = [];
-    const lines = postData.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
+    const lines = postData
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
     for (const line of lines) {
       const entry = buildEntry(new URLSearchParams(line));
       if (entry) entries.push(entry);
@@ -296,6 +299,26 @@ export class EventCollector {
     }
     const networkErrors = this.networkEntries.filter((entry) => entry.failed).length;
     return { consoleErrors, consoleWarnings, networkErrors };
+  }
+
+  clearConsole(): void {
+    this.consoleEntries = [];
+  }
+
+  clearNetwork(): void {
+    this.networkEntries = [];
+  }
+
+  clearQueueEvents(): void {
+    this.queueEvents = [];
+  }
+
+  clearGa4Events(): void {
+    this.ga4Events = [];
+  }
+
+  clearInterceptedNavs(): void {
+    this.interceptedNavs = [];
   }
 
   clearAll(): void {

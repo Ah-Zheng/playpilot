@@ -2,10 +2,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildDaemonArgs, readDaemonError } from '../src/client.js';
-import { parseCliArgs } from '../src/daemon/server.js';
-import { formatDoctorText, getBrowsersPath, runDoctor, type DoctorReport } from '../src/doctor.js';
-import { getDaemonErrorPath } from '../src/protocol.js';
+import { buildDaemonArgs, readDaemonError } from '../packages/cli/src/client.js';
+import { parseCliArgs } from '../packages/cli/src/daemon/server.js';
+import { formatDoctorText, getBrowsersPath, runDoctor, type DoctorReport } from '../packages/cli/src/doctor.js';
+import { getDaemonErrorPath } from '../packages/cli/src/protocol.js';
 
 describe('doctor / client / server CLI helpers', () => {
   let tmpHome: string;

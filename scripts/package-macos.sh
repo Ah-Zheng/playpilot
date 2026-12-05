@@ -57,7 +57,7 @@ if [ "$(echo "$NODE_VERSION" | sed -E 's/^v([0-9]+).*/\1/')" -lt 26 ]; then
   echo "錯誤: 內附 Node 版本須 >= 26，目前為 ${NODE_VERSION}（可用 PLAYPILOT_NODE_VERSION 指定）" >&2
   exit 1
 fi
-VERSION="$(node -p "require('$ROOT_DIR/package.json').version")"
+VERSION="$(node -p "require('$ROOT_DIR/packages/cli/package.json').version")"
 
 echo "==> PlayPilot ${VERSION}，Node ${NODE_VERSION}，架構: ${ARCHES[*]}，版本: ${VARIANTS[*]}"
 echo "    簽章: ${SIGN_ID:-（不簽章）}；公證: ${NOTARY_PROFILE:-（不公證）}"
@@ -70,14 +70,12 @@ stage_app() {
     (cd "$ROOT_DIR" && pnpm build)
   fi
   rm -rf "$APP_STAGE"
-  mkdir -p "$APP_STAGE"
-  rsync -a --exclude '*.map' --exclude '*.d.ts' "$ROOT_DIR/dist/" "$APP_STAGE/dist/"
+  # pnpm deploy 會展開 workspace:* 相依並產生獨立目錄；搭配 hoisted 避免軟連結以利搬移與簽章
+  (cd "$ROOT_DIR" && pnpm --filter playpilot deploy --prod --legacy \
+    --config.node-linker=hoisted --config.confirmModulesPurge=false "$APP_STAGE")
   rsync -a "$ROOT_DIR/skills/" "$APP_STAGE/skills/"
-  cp "$ROOT_DIR/package.json" "$ROOT_DIR/pnpm-lock.yaml" "$ROOT_DIR/pnpm-workspace.yaml" "$APP_STAGE/"
-  # hoisted：產生扁平、無 pnpm 軟連結的 node_modules，方便搬移與簽章
-  (cd "$APP_STAGE" && pnpm install --prod --frozen-lockfile --ignore-scripts \
-    --config.node-linker=hoisted --config.confirmModulesPurge=false)
-  rm -f "$APP_STAGE/pnpm-lock.yaml" "$APP_STAGE/pnpm-workspace.yaml" "$APP_STAGE/node_modules/.modules.yaml"
+  find "$APP_STAGE/dist" -name '*.map' -delete 2>/dev/null || true
+  rm -f "$APP_STAGE/node_modules/.modules.yaml"
 }
 
 # ---------- 2. 下載並驗證 Node runtime ----------

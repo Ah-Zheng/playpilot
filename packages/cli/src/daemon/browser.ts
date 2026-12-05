@@ -2,14 +2,20 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright';
 import {
+  attachNavGuard,
+  attachQueueBinding,
+  EventCollector,
+  installQueueHookInPage,
+  launchWithFallback,
+  watchQueuesOnContext,
+  type BrowserPreference,
+  type BrowserSource,
+} from '@playpilot/shared';
+import {
   getAuthDir,
   getAuthFilePath,
   getScreenshotsDir,
-  shouldInterceptNavigation,
-  validateQueueName,
   type ActionResultData,
-  type AssertResult,
-  type AssertSpec,
   type AuthDeleteData,
   type AuthListData,
   type AuthLoadData,
@@ -34,131 +40,8 @@ import {
   type WaitUntilState,
   type WatchQueueData,
 } from '../protocol.js';
-import { runAssertion } from './assert.js';
-import { launchWithFallback, type BrowserPreference, type BrowserSource } from './browserResolve.js';
-import { EventCollector, extractQueueEventName } from './collector.js';
 import { HIDE_CURSOR_STYLE, trackPointer, withActionMarker, type ActionPoint, type PointerKind } from './cursor.js';
 import { captureSnapshot, resolveLocator } from './snapshot.js';
-
-interface QueuePushMessage {
-  queue: string;
-  url: string;
-  payload: unknown;
-}
-
-function installQueueHookInPage(queueName: string): void {
-  const win = window as unknown as Record<string, unknown>;
-  const hooked = (win['__playpilotHookedQueues'] as Record<string, boolean> | undefined) ?? {};
-  win['__playpilotHookedQueues'] = hooked;
-  if (hooked[queueName]) {
-    return;
-  }
-  hooked[queueName] = true;
-
-  const safeClone = (value: unknown, depth = 0, seen?: WeakSet<object>): unknown => {
-    if (value === null || value === undefined) return value;
-    const t = typeof value;
-    if (t === 'string' || t === 'number' || t === 'boolean') return value;
-    if (t === 'bigint') return value.toString();
-    if (t === 'function' || t === 'symbol') return `[${t}]`;
-    if (depth > 6) return '[MaxDepth]';
-    if (typeof Element !== 'undefined' && value instanceof Element) {
-      return `[Element:${value.tagName.toLowerCase()}]`;
-    }
-    const tracker = seen ?? new WeakSet<object>();
-    if (typeof value === 'object') {
-      if (tracker.has(value)) return '[Circular]';
-      tracker.add(value);
-      if (Array.isArray(value)) {
-        return value.map((item) => safeClone(item, depth + 1, tracker));
-      }
-      if (value instanceof Date) {
-        return value.toISOString();
-      }
-      const out: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        out[k] = safeClone(v, depth + 1, tracker);
-      }
-      return out;
-    }
-    return String(value);
-  };
-
-  const emit = (item: unknown): void => {
-    const binding = win['__playpilotQueuePush'];
-    if (typeof binding === 'function') {
-      try {
-        (binding as (msg: QueuePushMessage) => void)({
-          queue: queueName,
-          url: window.location.href,
-          payload: safeClone(item),
-        });
-      } catch {
-        // 忽略瀏覽器關閉或導離瞬間的 binding 錯誤
-      }
-    }
-  };
-
-  const instrumentArray = (arr: unknown[]): void => {
-    const tagged = arr as unknown[] & { __ppWrapped?: boolean };
-    if (tagged.__ppWrapped) return;
-    Object.defineProperty(tagged, '__ppWrapped', { value: true, enumerable: false });
-
-    for (const existing of arr) {
-      emit(existing);
-    }
-
-    let currentPush: (...items: unknown[]) => number = Array.prototype.push;
-    let pushDepth = 0;
-    const wrapPush = (fn: (...items: unknown[]) => number) => {
-      return function (this: unknown[], ...items: unknown[]): number {
-        const isOutermost = pushDepth === 0;
-        pushDepth += 1;
-        try {
-          const res = fn.apply(this, items);
-          if (isOutermost) {
-            for (const item of items) {
-              emit(item);
-            }
-          }
-          return res;
-        } finally {
-          pushDepth -= 1;
-        }
-      };
-    };
-
-    let wrappedPush = wrapPush(currentPush);
-    Object.defineProperty(arr, 'push', {
-      configurable: true,
-      enumerable: false,
-      get: () => wrappedPush,
-      set: (next: unknown) => {
-        if (typeof next === 'function') {
-          currentPush = next as (...items: unknown[]) => number;
-          wrappedPush = wrapPush(currentPush);
-        }
-      },
-    });
-  };
-
-  let currentValue = win[queueName];
-  if (Array.isArray(currentValue)) {
-    instrumentArray(currentValue);
-  }
-
-  Object.defineProperty(win, queueName, {
-    configurable: true,
-    enumerable: true,
-    get: () => currentValue,
-    set: (next: unknown) => {
-      currentValue = next;
-      if (Array.isArray(next)) {
-        instrumentArray(next);
-      }
-    },
-  });
-}
 
 export interface LaunchOptions {
   headed: boolean;
@@ -181,75 +64,6 @@ export class BrowserSession {
   private interceptConfig: InterceptConfig = { navigation: 'off', popup: 'off' };
   private allowExplicitNavigation = false;
 
-  private async handlePopup(popup: Page): Promise<void> {
-    const mode = this.interceptConfig.popup;
-    if (mode === 'off') {
-      return;
-    }
-    const fromUrl = this.page && !this.page.isClosed() ? this.page.url() : '';
-    let recorded = false;
-    const recordOnce = (targetUrl: string, blocked: boolean): void => {
-      if (recorded) return;
-      recorded = true;
-      this.collector.pushInterceptedNav({
-        timestamp: new Date().toISOString(),
-        kind: 'popup',
-        fromUrl,
-        targetUrl,
-        blocked,
-      });
-    };
-
-    if (mode === 'block') {
-      const initialUrl = popup.url();
-      if (initialUrl && initialUrl !== 'about:blank') {
-        recordOnce(initialUrl, true);
-        await popup.close().catch(() => {});
-        return;
-      }
-
-      try {
-        await popup.route('**/*', async (route) => {
-          const req = route.request();
-          if (req.isNavigationRequest() && req.frame() === popup.mainFrame()) {
-            recordOnce(req.url(), true);
-          }
-          await route.abort('aborted').catch(() => {});
-        });
-      } catch {
-        // popup 可能已經關閉
-      }
-
-      const started = Date.now();
-      while (!recorded && !popup.isClosed() && Date.now() - started < 1_000) {
-        const currentUrl = popup.url();
-        if (currentUrl && currentUrl !== 'about:blank') {
-          recordOnce(currentUrl, true);
-          break;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      if (!recorded) {
-        recordOnce(popup.url() || 'about:blank', true);
-      }
-      await popup.close().catch(() => {});
-      return;
-    }
-
-    // mode === 'allow'
-    const initialUrl = popup.url();
-    if (initialUrl && initialUrl !== 'about:blank') {
-      recordOnce(initialUrl, false);
-      return;
-    }
-    try {
-      await popup.waitForURL((url) => url.href !== 'about:blank', { timeout: 2_000 });
-    } catch {
-      // 若為 about:blank 則直接記錄
-    }
-    recordOnce(popup.url() || 'about:blank', false);
-  }
-
   private async createContextAndPage(storageStatePath?: string): Promise<void> {
     if (!this.browser) {
       throw new Error('瀏覽器尚未啟動');
@@ -264,19 +78,7 @@ export class BrowserSession {
       contextOptions.storageState = storageStatePath;
     }
     this.context = await this.browser.newContext(contextOptions);
-    await this.context.exposeBinding('__playpilotQueuePush', (_source, msg: QueuePushMessage) => {
-      const eventName = extractQueueEventName(msg.payload);
-      const entry: QueueEventEntry = {
-        timestamp: new Date().toISOString(),
-        queue: msg.queue,
-        url: msg.url,
-        payload: msg.payload,
-      };
-      if (eventName !== undefined) {
-        entry.eventName = eventName;
-      }
-      this.collector.pushQueueEvent(entry);
-    });
+    await attachQueueBinding(this.context, this.collector);
     for (const queueName of this.watchedQueues) {
       await this.context.addInitScript(installQueueHookInPage, queueName);
     }
@@ -286,34 +88,9 @@ export class BrowserSession {
     this.collector.clearAll();
     this.collector.attach(page);
 
-    await page.route('**/*', async (route) => {
-      const req = route.request();
-      if (
-        !this.allowExplicitNavigation &&
-        this.interceptConfig.navigation !== 'off' &&
-        req.isNavigationRequest() &&
-        req.frame() === page.mainFrame()
-      ) {
-        const fromUrl = page.url();
-        const targetUrl = req.url();
-        if (shouldInterceptNavigation(this.interceptConfig.navigation, fromUrl, targetUrl)) {
-          this.collector.markIgnoredFailedRequest(req);
-          this.collector.pushInterceptedNav({
-            timestamp: new Date().toISOString(),
-            kind: 'navigation',
-            fromUrl,
-            targetUrl,
-            blocked: true,
-          });
-          await route.abort('aborted');
-          return;
-        }
-      }
-      await route.continue();
-    });
-
-    page.on('popup', (popup) => {
-      void this.handlePopup(popup);
+    await attachNavGuard(page, this.collector, {
+      getConfig: () => this.interceptConfig,
+      isExplicitNavigation: () => this.allowExplicitNavigation,
     });
   }
 
@@ -577,15 +354,8 @@ export class BrowserSession {
     }
     const context = this.ensureContext();
     const page = this.ensurePage();
-    for (const rawName of names) {
-      const name = validateQueueName(rawName);
-      if (!this.watchedQueues.has(name)) {
-        this.watchedQueues.add(name);
-        await context.addInitScript(installQueueHookInPage, name);
-      }
-      await page.evaluate(installQueueHookInPage, name);
-    }
-    return { queues: Array.from(this.watchedQueues) };
+    const queues = await watchQueuesOnContext(context, page, this.watchedQueues, names);
+    return { queues };
   }
 
   getQueueEvents(options?: { queue?: string; eventName?: string; clear?: boolean }): QueueEventEntry[] {
@@ -624,11 +394,6 @@ export class BrowserSession {
 
   getInterceptedNavs(options?: { kind?: InterceptedKind; clear?: boolean }): InterceptedNavEntry[] {
     return this.collector.getInterceptedNavs(options);
-  }
-
-  async assert(spec: AssertSpec): Promise<AssertResult> {
-    const page = this.ensurePage();
-    return runAssertion(page, this.collector, spec);
   }
 
   async status(): Promise<StatusData> {

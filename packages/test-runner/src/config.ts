@@ -1,0 +1,63 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, type PlaywrightTestConfig } from '@playwright/test';
+import { getStateDir } from '@playpilot/shared';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const reporterPath = path.join(__dirname, 'reporter.js');
+
+const testDir = process.env['PLAYPILOT_TEST_DIR'] || process.cwd();
+const outputDir = process.env['PLAYPILOT_TEST_OUTPUT_DIR'] || path.join(getStateDir(), 'test-results');
+const headed = process.env['PLAYPILOT_TEST_HEADED'] === '1';
+const traceEnabled = process.env['PLAYPILOT_TEST_TRACE'] === '1';
+const jsonMode = process.env['PLAYPILOT_TEST_JSON'] === '1';
+const baseURL = process.env['PLAYPILOT_TEST_BASE_URL'] || process.env['BASE_URL'];
+const storageState = process.env['PLAYPILOT_TEST_STORAGE_STATE'];
+const browserChannel = process.env['PLAYPILOT_TEST_BROWSER_CHANNEL'];
+const rawViewport = process.env['PLAYPILOT_TEST_VIEWPORT'];
+const rawTimeout = process.env['PLAYPILOT_TEST_TIMEOUT_MS'];
+
+const useOptions: NonNullable<PlaywrightTestConfig['use']> = {
+  headless: !headed,
+  screenshot: 'only-on-failure',
+  trace: traceEnabled ? 'retain-on-failure' : 'off',
+};
+
+if (baseURL && baseURL.trim().length > 0) {
+  useOptions.baseURL = baseURL.trim();
+}
+if (storageState && storageState.trim().length > 0) {
+  useOptions.storageState = storageState.trim();
+}
+if (browserChannel === 'chrome' || browserChannel === 'msedge') {
+  useOptions.channel = browserChannel;
+}
+if (rawViewport) {
+  try {
+    const parsed = JSON.parse(rawViewport) as { width?: number; height?: number };
+    if (typeof parsed.width === 'number' && typeof parsed.height === 'number') {
+      useOptions.viewport = { width: parsed.width, height: parsed.height };
+    }
+  } catch {
+    // 忽略格式異常的 viewport 設定
+  }
+}
+
+const config: PlaywrightTestConfig = {
+  testDir,
+  outputDir,
+  fullyParallel: false,
+  forbidOnly: false,
+  retries: 0,
+  reporter: [[reporterPath, { json: jsonMode }]],
+  use: useOptions,
+};
+
+if (rawTimeout) {
+  const ms = Number(rawTimeout);
+  if (Number.isInteger(ms) && ms > 0) {
+    config.timeout = ms;
+  }
+}
+
+export default defineConfig(config);

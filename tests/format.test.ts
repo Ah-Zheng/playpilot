@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatSnapshotText, scopeToSelector } from '../src/daemon/snapshot.js';
+import { formatSnapshotText, scopeToSelector } from '../packages/cli/src/daemon/snapshot.js';
 import {
   firstLine,
   formatConsoleLines,
@@ -8,8 +8,8 @@ import {
   shortenUrl,
   takeLast,
   truncateText,
-} from '../src/format.js';
-import type { ConsoleEntry, NetworkEntry, SnapshotData } from '../src/protocol.js';
+} from '../packages/cli/src/format.js';
+import type { ConsoleEntry, NetworkEntry, SnapshotData } from '../packages/cli/src/protocol.js';
 
 const ts = '2026-01-01T00:00:00.000Z';
 

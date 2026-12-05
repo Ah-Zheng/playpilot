@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { BrowserPreference } from './daemon/browserResolve.js';
+import type { BrowserPreference } from '@playpilot/shared';
 import {
   getDaemonErrorPath,
   getPidPath,

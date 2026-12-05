@@ -44,7 +44,7 @@ for name in playpilot pp; do
   rm -f "$BIN_DIR/$name"
   cat > "$BIN_DIR/$name" <<EOF
 #!/usr/bin/env bash
-exec "$NODE_BIN" "$ROOT_DIR/dist/cli.js" "\$@"
+exec "$NODE_BIN" "$ROOT_DIR/packages/cli/dist/cli.js" "\$@"
 EOF
   chmod +x "$BIN_DIR/$name"
   echo "    已建立: ${BIN_DIR}/${name}（使用 ${NODE_BIN}）"
@@ -62,8 +62,12 @@ echo "==> [6/6] 連結配套 Skill"
 link_skill() {
   local target_dir="$1"
   mkdir -p "$target_dir"
-  ln -sfn "$ROOT_DIR/skills/playpilot" "$target_dir/playpilot"
-  echo "    已連結: $target_dir/playpilot -> $ROOT_DIR/skills/playpilot"
+  for skill in playpilot playpilot-test; do
+    if [ -d "$ROOT_DIR/skills/$skill" ]; then
+      ln -sfn "$ROOT_DIR/skills/$skill" "$target_dir/$skill"
+      echo "    已連結: $target_dir/$skill -> $ROOT_DIR/skills/$skill"
+    fi
+  done
 }
 
 if [ "${PLAYPILOT_SKIP_SKILL_LINK:-0}" != "1" ]; then

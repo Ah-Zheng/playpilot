@@ -54,7 +54,9 @@ uninstall() {
     remove_link_if_ours "$BIN_DIR/$name"
   done
   for target in "${SKILL_TARGETS[@]}"; do
-    remove_link_if_ours "$target/playpilot"
+    for skill in playpilot playpilot-test; do
+      remove_link_if_ours "$target/$skill"
+    done
   done
   rm -rf "$INSTALL_ROOT/versions" "$INSTALL_ROOT/current"
   rmdir "$INSTALL_ROOT" 2>/dev/null || true
@@ -137,8 +139,12 @@ install() {
   if [ "${PLAYPILOT_SKIP_SKILL_LINK:-0}" != "1" ]; then
     for target in "${SKILL_TARGETS[@]}"; do
       mkdir -p "$target"
-      ln -sfn "$INSTALL_ROOT/current/app/skills/playpilot" "$target/playpilot"
-      echo "    已連結 Skill: $target/playpilot"
+      for skill in playpilot playpilot-test; do
+        if [ -d "$INSTALL_ROOT/current/app/skills/$skill" ]; then
+          ln -sfn "$INSTALL_ROOT/current/app/skills/$skill" "$target/$skill"
+          echo "    已連結 Skill: $target/$skill"
+        fi
+      done
     done
   fi
 

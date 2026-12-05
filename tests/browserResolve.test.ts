@@ -5,8 +5,8 @@ import {
   launchWithFallback,
   parseBrowserPreference,
   type BrowserSource,
-} from '../src/daemon/browserResolve.js';
-import { pickAvailableBrowser } from '../src/doctor.js';
+} from '../packages/shared/src/browserResolve.js';
+import { pickAvailableBrowser } from '../packages/cli/src/doctor.js';
 
 const missingBundled = new Error(
   "browserType.launch: Executable doesn't exist at /pkg/browsers/chromium_headless_shell-1255/chrome-headless-shell",

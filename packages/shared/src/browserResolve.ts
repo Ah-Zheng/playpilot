@@ -1,5 +1,5 @@
 /**
- * 瀏覽器來源解析：決定 daemon 要啟動哪一個 Chromium。
+ * 瀏覽器來源解析：決定要啟動哪一個 Chromium。
  *
  * - `bundled`：Playwright 管理的 Chromium（可攜包 full 版內附，或 `playpilot install-browser` 安裝）
  * - `chrome` / `msedge`：系統已安裝的 Google Chrome / Microsoft Edge（透過 Playwright channel）

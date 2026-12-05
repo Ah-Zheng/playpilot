@@ -3,13 +3,12 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { isDaemonRunning, sendCommand } from '../src/client.js';
-import { startDaemonServer, type RunningDaemon } from '../src/daemon/server.js';
+import { isDaemonRunning, sendCommand } from '../packages/cli/src/client.js';
+import { startDaemonServer, type RunningDaemon } from '../packages/cli/src/daemon/server.js';
 import {
   parseViewportArgs,
   validateAuthName,
   validateQueueName,
-  type AssertResult,
   type AuthDeleteData,
   type AuthListData,
   type AuthLoadData,
@@ -27,7 +26,7 @@ import {
   type StatusData,
   type ViewportData,
   type WatchQueueData,
-} from '../src/protocol.js';
+} from '../packages/cli/src/protocol.js';
 
 describe('PlayPilot daemon integration', () => {
   let tmpHome = '';
@@ -501,118 +500,6 @@ describe('PlayPilot daemon integration', () => {
     expect(popupList).toHaveLength(1);
     expect(popupList[0]?.targetUrl).toContain('/promo?src=cta');
     expect(popupList[0]?.blocked).toBe(true);
-  }, 30_000);
-
-  it('evaluates all shared assertion types via assert command', async () => {
-    testServer = http.createServer((req, res) => {
-      if (req.url?.startsWith('/g/collect')) {
-        res.writeHead(204);
-        res.end();
-        return;
-      }
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<!doctype html>
-        <html>
-          <head><title>Assert Page</title></head>
-          <body>
-            <h1 id="heading">結帳確認</h1>
-            <input id="coupon" value="VIP2026" />
-            <div id="secret-banner" style="display:none">Hidden</div>
-            <a id="pay-link" href="/pay/order-88">前往付款</a>
-            <a id="help-link" href="/help" target="_blank">說明</a>
-            <script>
-              window.appQueue = [];
-              window.appQueue.push({ event: 'begin_checkout', currency: 'TWD', value: 500 });
-              fetch('/g/collect?v=2&tid=G-ASSERT1&en=begin_checkout&ep.currency=TWD&epn.value=500');
-            </script>
-          </body>
-        </html>`);
-    });
-
-    const port = await new Promise<number>((resolve) => {
-      testServer!.listen(0, '127.0.0.1', () => {
-        const addr = testServer!.address();
-        resolve(typeof addr === 'object' && addr ? addr.port : 0);
-      });
-    });
-
-    const url = `http://127.0.0.1:${port}/checkout`;
-    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
-    await sendCommand({ action: 'watch-queue', names: ['appQueue'] });
-    await sendCommand({ action: 'intercept-set', navigation: '/pay/', popup: 'block' });
-    await sendCommand<OpenData>({ action: 'open', url });
-    await sendCommand({ action: 'click', target: '#pay-link' });
-    await sendCommand({ action: 'click', target: '#help-link' });
-    await sendCommand({ action: 'wait', ms: 200 });
-
-    const rUrl = await sendCommand<AssertResult>({ action: 'assert', spec: { type: 'url', pattern: '/checkout' } });
-    expect(rUrl.ok).toBe(true);
-
-    const rUrlFail = await sendCommand<AssertResult>({ action: 'assert', spec: { type: 'url', pattern: '/cart' } });
-    expect(rUrlFail.ok).toBe(false);
-
-    const rText = await sendCommand<AssertResult>({ action: 'assert', spec: { type: 'text', text: '結帳確認' } });
-    expect(rText.ok).toBe(true);
-
-    const rTextTarget = await sendCommand<AssertResult>({
-      action: 'assert',
-      spec: { type: 'text', text: '結帳', target: '#heading' },
-    });
-    expect(rTextTarget.ok).toBe(true);
-
-    const rVisible = await sendCommand<AssertResult>({ action: 'assert', spec: { type: 'visible', target: '#heading' } });
-    expect(rVisible.ok).toBe(true);
-
-    const rHidden = await sendCommand<AssertResult>({
-      action: 'assert',
-      spec: { type: 'hidden', target: '#secret-banner' },
-    });
-    expect(rHidden.ok).toBe(true);
-
-    const rValue = await sendCommand<AssertResult>({
-      action: 'assert',
-      spec: { type: 'value', target: '#coupon', expected: 'VIP2026' },
-    });
-    expect(rValue.ok).toBe(true);
-
-    const rNoErrors = await sendCommand<AssertResult>({ action: 'assert', spec: { type: 'noErrors' } });
-    expect(rNoErrors.ok).toBe(true);
-
-    const rEvents = await sendCommand<AssertResult>({
-      action: 'assert',
-      spec: {
-        type: 'events',
-        queue: 'appQueue',
-        event: 'begin_checkout',
-        count: 1,
-        match: { currency: 'TWD', value: 500 },
-      },
-    });
-    expect(rEvents.ok).toBe(true);
-
-    const rEventsFail = await sendCommand<AssertResult>({
-      action: 'assert',
-      spec: { type: 'events', queue: 'appQueue', event: 'begin_checkout', count: 2 },
-    });
-    expect(rEventsFail.ok).toBe(false);
-
-    const rGa4 = await sendCommand<AssertResult>({
-      action: 'assert',
-      spec: { type: 'ga4', event: 'begin_checkout', count: 1, match: { currency: 'TWD', value: 500 } },
-    });
-    expect(rGa4.ok).toBe(true);
-
-    const rNav = await sendCommand<AssertResult>({
-      action: 'assert',
-      spec: { type: 'interceptedUrl', pattern: '/pay/order-88', count: 1 },
-    });
-    expect(rNav.ok).toBe(true);
-
-    const rPopup = await sendCommand<AssertResult>({
-      action: 'assert',
-      spec: { type: 'popupUrl', pattern: '/help', count: 1 },
-    });
-    expect(rPopup.ok).toBe(true);
   }, 30_000);
 
   it('shows a non-blocking fake cursor and keeps it out of snapshot and screenshots', async () => {

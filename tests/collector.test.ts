@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { matchesPartial } from '../src/daemon/assert.js';
 import {
   EventCollector,
   extractQueueEventName,
   parseGa4CollectRequest,
-} from '../src/daemon/collector.js';
-import { shouldInterceptNavigation } from '../src/protocol.js';
+} from '../packages/shared/src/collector.js';
+import { shouldInterceptNavigation } from '../packages/shared/src/paths.js';
 
 describe('EventCollector', () => {
   it('filters console entries by level and supports clear', () => {
@@ -141,14 +140,5 @@ describe('EventCollector', () => {
     expect(collector.getInterceptedNavs({ kind: 'popup' })).toHaveLength(1);
     expect(collector.getInterceptedNavs({ clear: true })).toHaveLength(2);
     expect(collector.getInterceptedNavs()).toHaveLength(0);
-  });
-
-  it('matches partial objects, regex strings, and arrays accurately', () => {
-    expect(matchesPartial({ currency: 'TWD', value: 990, extra: true }, { currency: 'TWD', value: 990 })).toBe(true);
-    expect(matchesPartial({ currency: 'USD', value: 990 }, { currency: 'TWD' })).toBe(false);
-    expect(matchesPartial({ sku: 'SKU-12345' }, { sku: '/^SKU-\\d+$/' })).toBe(true);
-    expect(matchesPartial({ nested: { a: 1, b: 2 } }, { nested: { a: 1 } })).toBe(true);
-    expect(matchesPartial([1, 2, 3], [1, 2])).toBe(true);
-    expect(matchesPartial([1], [1, 2])).toBe(false);
   });
 });

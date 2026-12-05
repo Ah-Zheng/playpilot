@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import fs from 'node:fs/promises';
 import path from 'node:path';
+import { BROWSER_PREFERENCES, parseBrowserPreference, type BrowserPreference } from '@playpilot/shared';
+import { initTestVault, runPlaywrightTests } from '@playpilot/test/runner';
 import { Command } from 'commander';
 import { ensureDaemon, isDaemonRunning, sendCommand, type StartDaemonOptions } from './client.js';
-import { BROWSER_PREFERENCES, parseBrowserPreference, type BrowserPreference } from './daemon/browserResolve.js';
 import { formatSnapshotText } from './daemon/snapshot.js';
 import {
   DEFAULT_LOG_LIMIT,
@@ -15,13 +15,9 @@ import {
   takeLast,
 } from './format.js';
 import { formatDoctorText, getBrowsersPath, getPlayPilotVersion, getPlaywrightCliPath, runDoctor } from './doctor.js';
-import { executeTestScript, formatRunReportText } from './runner/executor.js';
-import { parseTestScript } from './runner/schema.js';
 import {
   parseViewportArgs,
   type ActionResultData,
-  type AssertResult,
-  type AssertSpec,
   type AuthDeleteData,
   type AuthListData,
   type AuthLoadData,
@@ -76,54 +72,6 @@ function printActionResult(verb: string, data: ActionResultData): void {
       `本次新增錯誤: console=${data.newConsoleErrors}, network=${data.newNetworkErrors}`,
     ].join('\n') + '\n',
   );
-}
-
-function parseOptionalCount(raw: string | undefined): number | undefined {
-  if (raw === undefined) return undefined;
-  const num = Number(raw);
-  if (!Number.isInteger(num) || num < 0) {
-    throw new Error('--count 必須為大於等於 0 的整數');
-  }
-  return num;
-}
-
-function parseOptionalJsonMatch(raw: string | undefined): Record<string, unknown> | undefined {
-  if (raw === undefined) return undefined;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new Error('--match 必須為合法的 JSON 物件字串');
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new Error('--match 必須為 JSON 物件（例如 \'{"currency":"TWD"}\'）');
-  }
-  return parsed as Record<string, unknown>;
-}
-
-async function runAssertCli(spec: AssertSpec, json: boolean): Promise<void> {
-  try {
-    const result = await sendCommand<AssertResult>({ action: 'assert', spec });
-    if (json) {
-      printJson(result);
-    } else {
-      const badge = result.ok ? 'PASS' : 'FAIL';
-      process.stdout.write(`[${badge}] ${result.message}\n`);
-      if (!result.ok) {
-        if (result.expected !== undefined) {
-          process.stdout.write(`  預期: ${JSON.stringify(result.expected)}\n`);
-        }
-        if (result.actual !== undefined) {
-          process.stdout.write(`  實際: ${JSON.stringify(result.actual)}\n`);
-        }
-      }
-    }
-    if (!result.ok) {
-      process.exitCode = 1;
-    }
-  } catch (err) {
-    handleError(err);
-  }
 }
 
 program
@@ -844,197 +792,81 @@ interceptCmd
     }
   });
 
-const assertCmd = program
-  .command('assert')
-  .description('執行斷言驗證（不符合時回傳非 0 exit code）');
-
-assertCmd
-  .command('url <pattern>')
-  .description('驗證目前頁面 URL 符合指定子字串或 /regex/')
-  .option('--json', '以 JSON 格式輸出', false)
-  .action(async (pattern: string, opts: { json: boolean }) => {
-    await runAssertCli({ type: 'url', pattern }, opts.json);
-  });
-
-assertCmd
-  .command('text <text>')
-  .description('驗證頁面或指定元素包含指定文字')
-  .option('--target <selector>', '限定檢查指定元素（@eN 或 CSS selector）')
-  .option('--json', '以 JSON 格式輸出', false)
-  .action(async (text: string, opts: { target?: string; json: boolean }) => {
-    const spec: Extract<AssertSpec, { type: 'text' }> = { type: 'text', text };
-    if (opts.target !== undefined) spec.target = opts.target;
-    await runAssertCli(spec, opts.json);
-  });
-
-assertCmd
-  .command('visible <target>')
-  .description('驗證指定元素為可見狀態')
-  .option('--json', '以 JSON 格式輸出', false)
-  .action(async (target: string, opts: { json: boolean }) => {
-    await runAssertCli({ type: 'visible', target }, opts.json);
-  });
-
-assertCmd
-  .command('hidden <target>')
-  .description('驗證指定元素為隱藏或不存在狀態')
-  .option('--json', '以 JSON 格式輸出', false)
-  .action(async (target: string, opts: { json: boolean }) => {
-    await runAssertCli({ type: 'hidden', target }, opts.json);
-  });
-
-assertCmd
-  .command('value <target> <expected>')
-  .description('驗證輸入框或下拉選單目前的值符合預期')
-  .option('--json', '以 JSON 格式輸出', false)
-  .action(async (target: string, expected: string, opts: { json: boolean }) => {
-    await runAssertCli({ type: 'value', target, expected }, opts.json);
-  });
-
-assertCmd
-  .command('no-errors')
-  .description('驗證目前無任何 Console 或 Network 錯誤')
-  .option('--json', '以 JSON 格式輸出', false)
-  .action(async (opts: { json: boolean }) => {
-    await runAssertCli({ type: 'noErrors' }, opts.json);
-  });
-
-assertCmd
-  .command('events')
-  .description('驗證全域事件佇列紀錄符合條件')
-  .option('--queue <name>', '限定全域事件佇列名稱')
-  .option('--event <name>', '限定事件名稱')
-  .option('--count <n>', '驗證符合筆數必須剛好為 n')
-  .option('--match <json>', '部分比對 payload 欄位的 JSON 物件（字串支援 /regex/）')
-  .option('--json', '以 JSON 格式輸出', false)
-  .action(
-    async (opts: { queue?: string; event?: string; count?: string; match?: string; json: boolean }) => {
-      try {
-        const spec: Extract<AssertSpec, { type: 'events' }> = { type: 'events' };
-        if (opts.queue !== undefined) spec.queue = opts.queue;
-        if (opts.event !== undefined) spec.event = opts.event;
-        const count = parseOptionalCount(opts.count);
-        if (count !== undefined) spec.count = count;
-        const match = parseOptionalJsonMatch(opts.match);
-        if (match !== undefined) spec.match = match;
-        await runAssertCli(spec, opts.json);
-      } catch (err) {
-        handleError(err);
-      }
-    },
-  );
-
-assertCmd
-  .command('ga4 <event>')
-  .description('驗證 GA4 /g/collect 事件與參數符合條件')
-  .option('--count <n>', '驗證符合筆數必須剛好為 n')
-  .option('--match <json>', '部分比對 GA4 事件參數的 JSON 物件（字串支援 /regex/）')
-  .option('--json', '以 JSON 格式輸出', false)
-  .action(async (event: string, opts: { count?: string; match?: string; json: boolean }) => {
-    try {
-      const spec: Extract<AssertSpec, { type: 'ga4' }> = { type: 'ga4', event };
-      const count = parseOptionalCount(opts.count);
-      if (count !== undefined) spec.count = count;
-      const match = parseOptionalJsonMatch(opts.match);
-      if (match !== undefined) spec.match = match;
-      await runAssertCli(spec, opts.json);
-    } catch (err) {
-      handleError(err);
-    }
-  });
-
-assertCmd
-  .command('intercepted-url <pattern>')
-  .description('驗證已攔截的導覽跳轉目標 URL 符合指定子字串或 /regex/')
-  .option('--count <n>', '驗證符合筆數必須剛好為 n')
-  .option('--json', '以 JSON 格式輸出', false)
-  .action(async (pattern: string, opts: { count?: string; json: boolean }) => {
-    try {
-      const spec: Extract<AssertSpec, { type: 'interceptedUrl' }> = {
-        type: 'interceptedUrl',
-        pattern,
-      };
-      const count = parseOptionalCount(opts.count);
-      if (count !== undefined) spec.count = count;
-      await runAssertCli(spec, opts.json);
-    } catch (err) {
-      handleError(err);
-    }
-  });
-
-assertCmd
-  .command('popup-url <pattern>')
-  .description('驗證已攔截的新分頁（popup）目標 URL 符合指定子字串或 /regex/')
-  .option('--count <n>', '驗證符合筆數必須剛好為 n')
-  .option('--json', '以 JSON 格式輸出', false)
-  .action(async (pattern: string, opts: { count?: string; json: boolean }) => {
-    try {
-      const spec: Extract<AssertSpec, { type: 'popupUrl' }> = {
-        type: 'popupUrl',
-        pattern,
-      };
-      const count = parseOptionalCount(opts.count);
-      if (count !== undefined) spec.count = count;
-      await runAssertCli(spec, opts.json);
-    } catch (err) {
-      handleError(err);
-    }
-  });
-
-function collectVarOption(value: string, previous: string[]): string[] {
-  return [...previous, value];
-}
-
-function parseVarPairs(pairs: string[]): Record<string, string> {
-  const vars: Record<string, string> = {};
-  for (const pair of pairs) {
-    const eqIdx = pair.indexOf('=');
-    if (eqIdx <= 0) {
-      throw new Error(`無效的 --var 參數 "${pair}"，格式應為 KEY=VALUE`);
-    }
-    const key = pair.slice(0, eqIdx).trim();
-    const val = pair.slice(eqIdx + 1);
-    vars[key] = val;
-  }
-  return vars;
-}
-
-program
-  .command('run <script>')
-  .description('執行 YAML 測試腳本（失敗時自動截圖並收集現場證據）')
-  .option('--var <key=value>', '注入腳本變數（可重複指定，優先於環境變數）', collectVarOption, [])
-  .option('--headed', '若 Daemon 尚未啟動，以有視窗模式啟動', false)
-  .option('--no-evidence', '失敗時不自動截圖與收集現場摘要')
-  .option('--json', '以 JSON 格式輸出執行報告', false)
+const testCmd = program
+  .command('test [targets...]')
+  .description('以 Playwright Test 執行外部知識庫 .spec.ts 腳本（零目標專案依賴）')
+  .option('--auth <name>', '載入 ~/.playpilot/auth/<name>.json 作為登入態')
+  .option('--base-url <url>', '設定測試的 baseURL（亦可透過 BASE_URL 環境變數）')
+  .option('--headed', '以有視窗模式執行測試', false)
+  .option('--viewport <WxH>', '設定裝置尺寸（例如 390x844）')
+  .option('--browser <source>', `指定瀏覽器來源（${BROWSER_PREFERENCES.join(' | ')}）`)
+  .option('--grep <pattern>', '只執行標題符合 pattern 的測試')
+  .option('--timeout <ms>', '單一測試逾時毫秒數')
+  .option('--trace', '失敗時保留 Playwright trace', false)
+  .option('--json', '以精簡 JSON 格式輸出測試報告', false)
   .action(
     async (
-      scriptPath: string,
-      opts: { var: string[]; headed: boolean; evidence: boolean; json: boolean },
+      targets: string[],
+      opts: {
+        auth?: string;
+        baseUrl?: string;
+        headed: boolean;
+        viewport?: string;
+        browser?: string;
+        grep?: string;
+        timeout?: string;
+        trace: boolean;
+        json: boolean;
+      },
     ) => {
       try {
-        const resolvedPath = path.resolve(scriptPath);
-        const content = await fs.readFile(resolvedPath, 'utf8');
-        const cliVars = parseVarPairs(opts.var);
-        const mergedEnv: Record<string, string | undefined> = { ...process.env, ...cliVars };
-        const script = parseTestScript(content, mergedEnv, path.basename(resolvedPath));
-        const report = await executeTestScript(script, {
-          scriptDir: path.dirname(resolvedPath),
-          headed: opts.headed,
-          captureEvidenceOnFail: opts.evidence,
-        });
-        if (opts.json) {
-          printJson(report);
-        } else {
-          process.stdout.write(`${formatRunReportText(report)}\n`);
+        if (!targets || targets.length === 0) {
+          throw new Error('請指定要執行的 .spec.ts 檔案或目錄（例如 pp test ~/test-vault/checkout.spec.ts）');
         }
-        if (!report.ok) {
-          process.exitCode = 1;
+        const runOpts: Parameters<typeof runPlaywrightTests>[0] = {
+          targets,
+          headed: opts.headed,
+          trace: opts.trace,
+          json: opts.json,
+        };
+        if (opts.auth !== undefined) runOpts.auth = opts.auth;
+        if (opts.baseUrl !== undefined) runOpts.baseUrl = opts.baseUrl;
+        if (opts.viewport !== undefined) {
+          runOpts.viewport = parseViewportArgs(opts.viewport);
+        }
+        if (opts.browser !== undefined) {
+          runOpts.browser = parseBrowserPreference(opts.browser);
+        }
+        if (opts.grep !== undefined) runOpts.grep = opts.grep;
+        if (opts.timeout !== undefined) {
+          const ms = Number(opts.timeout);
+          if (!Number.isInteger(ms) || ms <= 0) {
+            throw new Error('--timeout 必須為正整數毫秒');
+          }
+          runOpts.timeoutMs = ms;
+        }
+        const exitCode = await runPlaywrightTests(runOpts);
+        if (exitCode !== 0) {
+          process.exitCode = exitCode;
         }
       } catch (err) {
         handleError(err);
       }
     },
   );
+
+testCmd
+  .command('init <dir>')
+  .description('在外部測試知識庫建立極簡 tsconfig.json，提供 @playpilot/test 型別提示（無需 node_modules）')
+  .option('--force', '若已存在 tsconfig.json 則覆寫', false)
+  .action(async (dir: string, opts: { force: boolean }) => {
+    try {
+      const result = await initTestVault(dir, { force: opts.force });
+      process.stdout.write(`已初始化測試知識庫型別設定: ${result.tsconfigPath}\n`);
+    } catch (err) {
+      handleError(err);
+    }
+  });
 
 program
   .command('doctor')

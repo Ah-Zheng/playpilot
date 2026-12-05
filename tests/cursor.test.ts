@@ -1,6 +1,6 @@
 import type { Locator, Page } from 'playwright';
 import { describe, expect, it, vi } from 'vitest';
-import { isPointApplicable, MARKER_TAG, trackPointer, withActionMarker, type ActionPoint } from '../src/daemon/cursor.js';
+import { isPointApplicable, MARKER_TAG, trackPointer, withActionMarker, type ActionPoint } from '../packages/cli/src/daemon/cursor.js';
 
 const samplePoint: ActionPoint = {
   x: 100,

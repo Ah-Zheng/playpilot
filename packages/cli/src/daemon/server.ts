@@ -11,7 +11,7 @@ import {
   type DaemonResponse,
 } from '../protocol.js';
 import { BrowserSession, type LaunchOptions } from './browser.js';
-import { BROWSER_ENV_VAR, parseBrowserPreference, type BrowserPreference } from './browserResolve.js';
+import { BROWSER_ENV_VAR, parseBrowserPreference, type BrowserPreference } from '@playpilot/shared';
 
 const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 
@@ -248,11 +248,6 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
             shouldStop: false,
           };
         }
-        case 'assert':
-          return {
-            res: { id: req.id, ok: true, data: await session.assert(req.spec) },
-            shouldStop: false,
-          };
       }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);

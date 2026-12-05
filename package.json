@@ -1,34 +1,19 @@
 {
-  "name": "playpilot",
-  "version": "0.3.0",
-  "description": "Lightweight Playwright-based local browser control and web inspection CLI for developers and AI agents.",
+  "name": "playpilot-workspace",
+  "version": "0.4.0",
+  "private": true,
   "type": "module",
   "engines": {
     "node": ">=26.0.0"
   },
-  "bin": {
-    "playpilot": "./dist/cli.js",
-    "pp": "./dist/cli.js"
-  },
-  "files": [
-    "dist",
-    "skills"
-  ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "dev": "tsc -p tsconfig.json --watch",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
-    "start": "node dist/cli.js",
-    "prepare": "npm run build",
+    "start": "node packages/cli/dist/cli.js",
     "setup": "bash scripts/setup.sh",
     "package:macos": "bash scripts/package-macos.sh"
-  },
-  "dependencies": {
-    "commander": "^14.0.0",
-    "playwright": "^1.52.0",
-    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

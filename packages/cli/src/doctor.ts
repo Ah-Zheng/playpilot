@@ -10,7 +10,7 @@ import {
   parseBrowserPreference,
   type BrowserPreference,
   type BrowserSource,
-} from './daemon/browserResolve.js';
+} from '@playpilot/shared';
 import { getStateDir } from './protocol.js';
 
 const require = createRequire(import.meta.url);

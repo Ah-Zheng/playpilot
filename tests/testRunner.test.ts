@@ -1,0 +1,192 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { initTestVault } from '../packages/test-runner/src/initVault.js';
+
+const CLI_BIN = path.resolve(process.cwd(), 'packages/cli/dist/cli.js');
+
+function runCli(
+  args: string[],
+  envOverrides?: NodeJS.ProcessEnv,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [CLI_BIN, ...args], {
+      env: { ...process.env, ...envOverrides },
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8');
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8');
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      resolve({ code: code ?? 1, stdout, stderr });
+    });
+  });
+}
+
+describe('PlayPilot standalone test-runner (pp test)', () => {
+  let vaultDir = '';
+  let stateDir = '';
+  let server: http.Server | null = null;
+  let baseUrl = '';
+
+  beforeEach(async () => {
+    vaultDir = await fs.mkdtemp(path.join(os.tmpdir(), 'playpilot-vault-'));
+    stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'playpilot-test-home-'));
+  });
+
+  afterEach(async () => {
+    if (server) {
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+      server = null;
+    }
+    await fs.rm(vaultDir, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(stateDir, { recursive: true, force: true }).catch(() => {});
+  });
+
+  async function startFixtureServer(): Promise<string> {
+    server = http.createServer((req, res) => {
+      if (req.url?.startsWith('/g/collect')) {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html>
+        <html>
+          <head><title>Checkout Fixture</title></head>
+          <body>
+            <h1 id="title">結帳頁</h1>
+            <a id="pay-link" href="/pay/order-99">前往付款</a>
+            <a id="help-link" href="/help" target="_blank">說明</a>
+            <button id="buy-btn" type="button">下單</button>
+            <script>
+              window.appQueue = [];
+              document.getElementById('buy-btn').addEventListener('click', () => {
+                window.appQueue.push({ event: 'begin_checkout', currency: 'TWD', value: 1200 });
+                fetch('/g/collect?v=2&tid=G-TEST123&en=begin_checkout&ep.currency=TWD&epn.value=1200');
+              });
+            </script>
+          </body>
+        </html>`);
+    });
+
+    const port = await new Promise<number>((resolve) => {
+      server!.listen(0, '127.0.0.1', () => {
+        const addr = server!.address();
+        resolve(typeof addr === 'object' && addr ? addr.port : 0);
+      });
+    });
+    return `http://127.0.0.1:${port}`;
+  }
+
+  it('executes an external .spec.ts with zero node_modules and verifies { pilot } fixture', async () => {
+    baseUrl = await startFixtureServer();
+    const specPath = path.join(vaultDir, 'checkout.spec.ts');
+    await fs.writeFile(
+      specPath,
+      `import { test, expect } from '@playpilot/test';
+
+test('驗證全域事件佇列、GA4 與跳轉攔截', async ({ page, pilot }) => {
+  await pilot.watch('appQueue');
+  await pilot.intercept({ navigation: '/pay/', popup: 'block' });
+
+  await page.goto('/checkout');
+  await expect(page.locator('#title')).toHaveText('結帳頁');
+
+  await page.click('#buy-btn');
+  await page.click('#pay-link');
+  await page.click('#help-link');
+  await page.waitForTimeout(200);
+
+  expect(pilot.events('begin_checkout')).toHaveLength(1);
+  expect(pilot.events({ queue: 'appQueue', event: 'begin_checkout' })[0]?.payload).toMatchObject({
+    currency: 'TWD',
+    value: 1200,
+  });
+  expect(pilot.ga4('begin_checkout')).toHaveLength(1);
+  expect(pilot.ga4('begin_checkout')[0]?.params).toMatchObject({
+    currency: 'TWD',
+    value: 1200,
+  });
+  expect(pilot.interceptedUrls('navigation')).toContainEqual(
+    expect.stringContaining('/pay/order-99'),
+  );
+  expect(pilot.interceptedUrls('popup')).toContainEqual(
+    expect.stringContaining('/help'),
+  );
+  expect(pilot.errors()).toEqual({ console: [], network: [] });
+
+  pilot.clear(['events', 'ga4']);
+  expect(pilot.events()).toHaveLength(0);
+  expect(pilot.ga4()).toHaveLength(0);
+  expect(pilot.intercepted()).toHaveLength(2);
+});
+`,
+      'utf8',
+    );
+
+    const res = await runCli(
+      ['test', specPath, '--base-url', baseUrl, '--json'],
+      { PLAYPILOT_HOME: stateDir },
+    );
+
+    expect(res.code, `stderr: ${res.stderr}\nstdout: ${res.stdout}`).toBe(0);
+    const report = JSON.parse(res.stdout.trim()) as {
+      ok: boolean;
+      passed: number;
+      failed: number;
+      tests: Array<{ title: string; status: string }>;
+    };
+    expect(report.ok).toBe(true);
+    expect(report.passed).toBe(1);
+    expect(report.failed).toBe(0);
+    expect(report.tests[0]?.status).toBe('passed');
+  }, 45_000);
+
+  it('returns non-zero exit code and error summary when a test fails', async () => {
+    const specPath = path.join(vaultDir, 'failing.spec.ts');
+    await fs.writeFile(
+      specPath,
+      `import { test, expect } from '@playpilot/test';
+
+test('故意失敗的斷言', async () => {
+  expect(1).toBe(2);
+});
+`,
+      'utf8',
+    );
+
+    const res = await runCli(['test', specPath, '--json'], { PLAYPILOT_HOME: stateDir });
+    expect(res.code).not.toBe(0);
+    const report = JSON.parse(res.stdout.trim()) as {
+      ok: boolean;
+      failed: number;
+      tests: Array<{ status: string; error?: string }>;
+    };
+    expect(report.ok).toBe(false);
+    expect(report.failed).toBe(1);
+    expect(report.tests[0]?.status).toBe('failed');
+    expect(report.tests[0]?.error).toBeTruthy();
+  }, 30_000);
+
+  it('initializes external vault tsconfig.json without overwriting unless --force is set', async () => {
+    const first = await initTestVault(vaultDir);
+    const raw = await fs.readFile(first.tsconfigPath, 'utf8');
+    const parsed = JSON.parse(raw) as { compilerOptions: { paths: Record<string, string[]> } };
+    expect(parsed.compilerOptions.paths['@playpilot/test']?.[0]).toContain('index.d.ts');
+    expect(parsed.compilerOptions.paths['@playwright/test']?.[0]).toContain('test.d.ts');
+
+    await expect(initTestVault(vaultDir)).rejects.toThrow(/已存在/);
+    await expect(initTestVault(vaultDir, { force: true })).resolves.toMatchObject({
+      tsconfigPath: first.tsconfigPath,
+    });
+  });
+});

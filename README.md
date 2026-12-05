@@ -183,15 +183,15 @@ playpilot ga4 --event <ev>       # 查看並解析 GA4 /g/collect 請求事件
 playpilot intercept set --navigation all --popup block  # 攔截跳轉與新分頁
 playpilot intercept list         # 查看被攔截的目標 URL 清單
 playpilot intercept off          # 關閉所有攔截
-playpilot assert url "/home"     # 斷言驗證（支援 url/text/visible/hidden/value/no-errors/events/ga4/intercepted-url/popup-url）
 ```
 
-### 測試腳本執行（YAML）
+### 獨立測試執行器（Playwright Test + `{ pilot }` Fixture）
 ```bash
-playpilot run ./checkout.yaml --var BASE_URL=http://localhost:3000
-playpilot run ./checkout.yaml --headed --json
+playpilot test ~/test-vault/checkout.spec.ts --base-url http://localhost:3000
+playpilot test ~/test-vault/project-a/ --auth work --headed --json
+playpilot test init ~/test-vault  # 產生極簡 tsconfig.json 提供型別補全（零 node_modules）
 ```
-支援步驟：`open`、`click`、`fill`、`select`、`check`、`uncheck`、`hover`、`upload`、`press`、`viewport`、`wait`、`watchQueues`、`intercept`、`clear`、`screenshot`、`assert`。任一步驟失敗時會自動截圖（標記最後互動位置）並附帶現場錯誤與事件摘要；`screenshot` 步驟可用 `{ mark: true }` 標記最後互動位置。
+外部測試知識庫無需安裝 `package.json` 或 `node_modules`，測試檔直接 `import { test, expect } from '@playpilot/test'` 即可使用原生 Playwright Test 斷言與 `{ pilot }` fixture（`watch`、`events`、`ga4`、`intercept`、`interceptedUrls`、`errors`、`clear`）。失敗時自動留存截圖於 `~/.playpilot/test-results/`。
 
 ### 登入態管理（`storageState`）
 ```bash
@@ -205,7 +205,9 @@ playpilot auth delete work       # 刪除指定登入態
 
 ## 搭配 AI Agent（Claude Code / Antigravity）
 
-專案內附配套薄 Skill：[skills/playpilot/SKILL.md](skills/playpilot/SKILL.md)，可軟連結至你的 skills 目錄（例如 `~/.claude/skills/playpilot`）讓 AI 自動按標準流程呼叫 `playpilot`。
+專案內附兩份配套 Skill，支援直接從 GitHub 安裝或透過 `setup.sh` 連結至 `~/.claude/skills/` 與 `~/.gemini/skills/`：
+- [skills/playpilot/SKILL.md](skills/playpilot/SKILL.md)：互動式瀏覽器控制與即時除錯
+- [skills/playpilot-test/SKILL.md](skills/playpilot-test/SKILL.md)：外部知識庫 `.spec.ts` 撰寫規範與 `pp test` 執行指引
 
 ## 開發指令
 

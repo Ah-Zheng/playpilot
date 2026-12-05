@@ -60,62 +60,14 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
      playpilot click @e3
      playpilot intercept list --json
      ```
-   - 直接用內建斷言指令做驗收檢查（失敗會以非 0 exit code 結束）：
-     ```bash
-     playpilot assert url "/checkout"
-     playpilot assert text "結帳成功"
-     playpilot assert visible "[data-testid=submit]"
-     playpilot assert events --event <event-name> --count 1 --match '{"currency":"TWD"}'
-     playpilot assert ga4 <event-name> --match '{"currency":"TWD"}'
-     playpilot assert intercepted-url "/checkout"
-     playpilot assert no-errors
-     ```
+   - 若要將驗證流程沉澱成可重複執行的自動化測試，請改用 `playpilot test <spec.ts>`（詳見 `playpilot-test` Skill）。
 5. **視覺確認**：
    ```bash
    playpilot screenshot
    ```
-   取得輸出的檔案路徑後，直接用讀檔工具檢視截圖確認版面與視覺狀態。要確認剛才點到哪裡時加 `--mark`，會以紅圈標出最後一次 click／fill／hover 等互動位置（換頁或 URL 變更後不標記，輸出會註明）。截圖很耗 Token，能用 `assert` 或 `snapshot` 確認的就不要截圖，也避免使用 `--full`。
+   取得輸出的檔案路徑後，直接用讀檔工具檢視截圖確認版面與視覺狀態。要確認剛才點到哪裡時加 `--mark`，會以紅圈標出最後一次 click／fill／hover 等互動位置（換頁或 URL 變更後不標記，輸出會註明）。截圖很耗 Token，能用 `check` 或 `snapshot` 確認的就不要截圖，也避免使用 `--full`。
 6. **收尾**：
    任務完成後若不需保留瀏覽器，執行 `playpilot stop` 釋放資源（未手動關閉時，Daemon 預設閒置 15 分鐘也會自動回收）。
-
-## 撰寫與執行 YAML 測試腳本（`playpilot run`）
-
-當你需要**讀完前端程式碼後，撰寫可重複執行的功能或埋點測試腳本**時，使用 YAML 宣告式腳本並透過 `playpilot run` 執行：
-
-1. **挑選穩定 Selector**：腳本中避免依賴單次會變動的 `@eN`，改用程式碼中穩定的 `data-testid`、`id`、語意 CSS selector 或 `aria-label`。
-2. **敏感設定參數化**：網址、帳號或追蹤佇列名稱一律使用 `${ENV_VAR}`（或 `${VAR:-default}`），執行時以 `--var KEY=VALUE` 或環境變數注入，**切勿寫死內部網址或敏感變數名稱**。
-3. **YAML 腳本結構範例**：
-   ```yaml
-   name: 商品頁結帳互動與埋點驗證
-   auth: work                         # 選填：自動載入已儲存的登入態
-   viewport: desktop                  # 選填：mobile | tablet | desktop | { width, height }
-   watchQueues: ["${TRACKING_QUEUE}"] # 選填：動態指定要監聽的 window 全域事件陣列
-   intercept:
-     navigation: external             # off | all | external | <子字串或 /regex/>
-     popup: block                     # off | block | allow
-
-   steps:
-     - open: "${BASE_URL}/product/123"
-     - clear: [events, ga4, navigations]
-     - select: { target: "[data-testid=spec]", value: "large" }
-     - check: "#agree"
-     - click: "[data-testid=buy-now]"
-     - assert:
-         noErrors: true
-         interceptedUrl: "/checkout"
-         events:
-           event: "begin_checkout"
-           count: 1
-           match: { currency: "TWD" }
-         ga4:
-           event: "begin_checkout"
-           match: { currency: "TWD" }
-   ```
-4. **執行與除錯**：
-   ```bash
-   playpilot run ./e2e/checkout.yaml --var BASE_URL=http://localhost:3000 --var TRACKING_QUEUE=<queue>
-   ```
-   - 支援 `--json` 輸出結構化報告；`screenshot` 步驟可用 `{ path, fullPage, mark: true }` 標記最後互動位置。失敗時會以非 0 exit code 結束，並**自動截圖（附帶最後互動位置標記）與現場摘要**（URL、Console／Network 錯誤、最近事件與跳轉攔截紀錄），直接檢視截圖與摘要即可定位問題。
 
 ## 登入態處理
 
@@ -170,7 +122,7 @@ macOS 上 Claude Code 的 Bash 沙箱（Seatbelt）會讓 Chromium 直接崩潰�
 
 ## 安全與輸出原則（省 Token）
 
-- 驗收優先用 `assert` 與 `check`（只回 PASS／FAIL 摘要），其次 `snapshot -i --scope/--viewport`，最後才截圖。
+- 驗收優先用 `check`（只回錯誤摘要），其次 `snapshot -i --scope/--viewport`，最後才截圖；可重複執行的回歸測試改用 `pp test`。
 - 避免用 `eval` 傾倒整份 `document.documentElement.outerHTML`。
 - `--limit 0` 與 `--full` 會輸出完整內容，只在預設摘要不足以定位問題時使用。
 - 需要程式解析時為指令加上 `--json`（單行 JSON；`console`、`network`、`check` 同樣受 `--limit` 限制）。
