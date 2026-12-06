@@ -47,16 +47,41 @@ describe('claudeConfig 與沙箱偵測', () => {
 
     const first = mergeClaudeSettings(existing, { stateDir: fakeStateDir, homeDir: fakeHome });
     expect(first.changed).toBe(true);
-    expect(first.added.excludedCommands).toEqual(['pp *']);
+    expect(first.removedLegacyWildcards).toEqual(['playpilot *']);
+    expect(first.added.excludedCommands).toContain('playpilot open *');
+    expect(first.added.excludedCommands).toContain('pp open *');
+    expect(first.added.excludedCommands).not.toContain('playpilot *');
+    expect(first.added.excludedCommands).not.toContain('pp *');
     expect(first.added.allowUnixSockets).toEqual(['~/.playpilot/daemon.sock']);
-    expect(first.added.permissionsAllow).toEqual([
-      'Bash(playpilot *)',
-      'Bash(pp *)',
-      'Read(~/.playpilot/screenshots/**)',
-      'Read(~/.playpilot/test-results/**)',
-      'Read(~/.playpilot/perf/**)',
+    expect(first.added.permissionsAllow).toContain('Bash(playpilot open *)');
+    expect(first.added.permissionsAllow).toContain('Bash(pp snapshot)');
+    expect(first.added.permissionsAllow).not.toContain('Bash(playpilot *)');
+    expect(first.added.permissionsAllow).not.toContain('Bash(pp *)');
+    expect(first.added.permissionsAllow).not.toContain('Bash(pp test *)');
+    expect(first.added.permissionsAllow).not.toContain('Bash(pp eval *)');
+    expect(first.added.permissionsAllow).toContain('Read(~/.playpilot/screenshots/**)');
+    expect(first.added.permissionsAsk).toEqual([
+      'Bash(playpilot test *)',
+      'Bash(pp test *)',
+      'Bash(playpilot eval *)',
+      'Bash(pp eval *)',
+      'Bash(playpilot setup-claude*)',
+      'Bash(pp setup-claude*)',
+      'Bash(playpilot install-browser*)',
+      'Bash(pp install-browser*)',
+      'Bash(playpilot auth save *)',
+      'Bash(pp auth save *)',
+      'Bash(playpilot auth delete *)',
+      'Bash(pp auth delete *)',
     ]);
-    expect(first.added.permissionsDeny).toEqual(['Read(~/.playpilot/auth/**)']);
+    expect(first.added.permissionsDeny).toEqual([
+      'Read(~/.playpilot/auth/**)',
+      'Read(~/.playpilot/policy.json)',
+      'Edit(~/.playpilot/policy.json)',
+      'Write(~/.playpilot/policy.json)',
+      'Read(~/.playpilot/perf/**/trace.json)',
+      'Read(~/.playpilot/test-results/**/*.zip)',
+    ]);
     expect(first.merged['theme']).toBe('dark');
     expect((first.merged['sandbox'] as Record<string, unknown>)['enabled']).toBe(true);
 
@@ -65,6 +90,7 @@ describe('claudeConfig 與沙箱偵測', () => {
     expect(second.changed).toBe(false);
     expect(second.added.excludedCommands).toEqual([]);
     expect(second.added.permissionsAllow).toEqual([]);
+    expect(second.added.permissionsAsk).toEqual([]);
     expect(second.added.permissionsDeny).toEqual([]);
     expect(second.added.allowUnixSockets).toEqual([]);
   });
@@ -106,7 +132,9 @@ describe('claudeConfig 與沙箱偵測', () => {
 
     const written = JSON.parse(await fs.readFile(settingsPath, 'utf8')) as Record<string, unknown>;
     expect(written['model']).toBe('sonnet');
-    expect((written['sandbox'] as Record<string, unknown>)['excludedCommands']).toEqual(['playpilot *', 'pp *']);
+    const excluded = (written['sandbox'] as Record<string, unknown>)['excludedCommands'] as string[];
+    expect(excluded).toContain('playpilot open *');
+    expect(excluded).not.toContain('playpilot *');
   });
 
   it('applyClaudeSettings 支援 project scope 寫入 .claude/settings.local.json', async () => {
@@ -121,7 +149,11 @@ describe('claudeConfig 與沙箱偵測', () => {
     expect(result.settingsPath).toBe(path.join(fakeProject, '.claude', 'settings.local.json'));
     expect(result.changed).toBe(true);
     const written = JSON.parse(await fs.readFile(result.settingsPath, 'utf8')) as Record<string, unknown>;
-    expect((written['permissions'] as Record<string, unknown>)['deny']).toEqual(['Read(~/.playpilot/auth/**)']);
+    const perms = written['permissions'] as Record<string, unknown>;
+    expect(perms['deny']).toContain('Read(~/.playpilot/auth/**)');
+    expect(perms['deny']).toContain('Write(~/.playpilot/policy.json)');
+    expect(perms['ask']).toContain('Bash(pp test *)');
+    expect(perms['ask']).toContain('Bash(pp eval *)');
   });
 
   it('applyClaudeSettings 遇到損毀的 JSON 會拒絕覆寫並回報明確錯誤', async () => {
@@ -158,7 +190,7 @@ describe('claudeConfig 與沙箱偵測', () => {
     expect(inspection.exists).toBe(true);
     expect(inspection.warnings.length).toBe(2);
     expect(inspection.warnings[0]).toContain('allowUnsandboxedCommands=false');
-    expect(inspection.warnings[1]).toContain('playpilot *');
+    expect(inspection.warnings[1]).toContain('PlayPilot');
   });
 
   it('inspectClaudeConfig 在 ~/.claude 不存在與設定完整時回報正確狀態', async () => {
@@ -185,6 +217,7 @@ describe('claudeConfig 與沙箱偵測', () => {
     expect(configured.settingsExists).toBe(true);
     expect(configured.missingExcludedCommands).toEqual([]);
     expect(configured.missingPermissionsAllow).toEqual([]);
+    expect(configured.missingPermissionsAsk).toEqual([]);
     expect(configured.missingPermissionsDeny).toEqual([]);
     expect(configured.missingAllowUnixSockets).toEqual([]);
   });

@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # PlayPilot 可攜包安裝腳本（隨包附帶）。
-#   ./install.sh                     安裝或升級
-#   ./install.sh --configure-claude  安裝並自動設定 ~/.claude/settings.json
-#   ./install.sh --uninstall         移除程式與連結（保留 ~/.playpilot 狀態與登入態）
+#   ./install.sh                       安裝或升級
+#   ./install.sh --configure-claude    安裝並自動設定 ~/.claude/settings.json
+#   ./install.sh --allow-unnotarized   允許對未公證可攜包移除隔離屬性（com.apple.quarantine）
+#   ./install.sh --uninstall           移除程式與連結（保留 ~/.playpilot 狀態與登入態）
 #
 # 環境變數：
-#   PLAYPILOT_INSTALL_DIR      安裝目錄（預設 ~/.local/share/playpilot）
-#   PLAYPILOT_BIN_DIR          指令連結目錄（預設 ~/.local/bin）
-#   PLAYPILOT_SKIP_SKILL_LINK  設為 1 時不連結 Claude / Gemini Skill
-#   PLAYPILOT_CONFIGURE_CLAUDE 設為 1 時自動執行 playpilot setup-claude
-#   PLAYPILOT_KEEP_OLD         設為 1 時保留舊版本目錄
+#   PLAYPILOT_INSTALL_DIR        安裝目錄（預設 ~/.local/share/playpilot）
+#   PLAYPILOT_BIN_DIR            指令連結目錄（預設 ~/.local/bin）
+#   PLAYPILOT_SKIP_SKILL_LINK    設為 1 時不連結 Claude / Gemini Skill
+#   PLAYPILOT_CONFIGURE_CLAUDE   設為 1 時自動執行 playpilot setup-claude
+#   PLAYPILOT_ALLOW_UNNOTARIZED  設為 1 時對未公證包移除 com.apple.quarantine（公司電腦請優先用已公證包）
+#   PLAYPILOT_KEEP_OLD           設為 1 時保留舊版本目錄
 set -euo pipefail
 
 PKG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -98,9 +100,13 @@ install() {
   check_arch
 
   if [ "$(read_info notarized)" != "true" ]; then
-    # 未經公證的包會被 Gatekeeper 擋下，移除下載時附加的隔離屬性
-    echo "    此包未經 Apple 公證，移除隔離屬性（com.apple.quarantine）"
-    xattr -dr com.apple.quarantine "$PKG_DIR" 2>/dev/null || true
+    if [ "${PLAYPILOT_ALLOW_UNNOTARIZED:-0}" = "1" ]; then
+      echo "    此包未經 Apple 公證，依 --allow-unnotarized 移除隔離屬性（com.apple.quarantine）"
+      xattr -dr com.apple.quarantine "$PKG_DIR" 2>/dev/null || true
+    elif xattr -p com.apple.quarantine "$PKG_DIR/runtime/node" >/dev/null 2>&1; then
+      echo "    提示: 此包未經 Apple 公證且帶有下載隔離屬性（為避免觸發公司 EDR 告警，預設不自動移除）。"
+      echo "          公司環境請優先使用已簽章公證版；若確認來源可信，可加上 --allow-unnotarized 重新執行安裝。"
+    fi
   fi
 
   local dest="$INSTALL_ROOT/versions/$name"
@@ -181,15 +187,30 @@ install() {
   "$BIN_DIR/playpilot" doctor || true
 }
 
-case "${1:-}" in
-  --uninstall) uninstall ;;
-  --configure-claude)
-    PLAYPILOT_CONFIGURE_CLAUDE=1
-    install
-    ;;
-  "") install ;;
-  *)
-    echo "用法: $0 [--configure-claude | --uninstall]" >&2
-    exit 1
-    ;;
-esac
+MODE="install"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --uninstall)
+      MODE="uninstall"
+      shift
+      ;;
+    --configure-claude)
+      PLAYPILOT_CONFIGURE_CLAUDE=1
+      shift
+      ;;
+    --allow-unnotarized)
+      PLAYPILOT_ALLOW_UNNOTARIZED=1
+      shift
+      ;;
+    *)
+      echo "用法: $0 [--configure-claude] [--allow-unnotarized] [--uninstall]" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [ "$MODE" = "uninstall" ]; then
+  uninstall
+else
+  install
+fi

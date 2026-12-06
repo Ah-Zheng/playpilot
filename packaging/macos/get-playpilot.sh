@@ -11,11 +11,12 @@
 #   --full | --lite         版本（預設 lite，使用系統 Chrome / Edge）
 #   --version <x.y.z>       指定版本（預設讀取來源中的 LATEST）
 #   --allow-insecure-http   明確允許明文 http:// 來源（不建議，僅供受控內網使用）
+#   --allow-unnotarized     允許對未經 Apple 公證的可攜包移除隔離屬性（公司環境請優先使用公證版）
 #   --configure-claude      安裝後自動執行 playpilot setup-claude 設定 ~/.claude/settings.json
 #   --uninstall             移除已安裝的 PlayPilot
 #
 # 環境變數：PLAYPILOT_DIST_URL、PLAYPILOT_VARIANT、PLAYPILOT_VERSION、
-# PLAYPILOT_ALLOW_INSECURE_HTTP 對應上述參數；
+# PLAYPILOT_ALLOW_INSECURE_HTTP、PLAYPILOT_ALLOW_UNNOTARIZED 對應上述參數；
 # install.sh 支援的 PLAYPILOT_INSTALL_DIR 等變數會直接傳遞下去。
 set -euo pipefail
 
@@ -96,6 +97,7 @@ main() {
   local variant="${PLAYPILOT_VARIANT:-lite}"
   local version="${PLAYPILOT_VERSION:-}"
   local allow_http="${PLAYPILOT_ALLOW_INSECURE_HTTP:-0}"
+  local allow_unnotarized="${PLAYPILOT_ALLOW_UNNOTARIZED:-0}"
   local configure_claude="${PLAYPILOT_CONFIGURE_CLAUDE:-0}"
   local uninstall=0
   while [ $# -gt 0 ]; do
@@ -113,6 +115,7 @@ main() {
         shift 2
         ;;
       --allow-insecure-http) allow_http=1; shift ;;
+      --allow-unnotarized) allow_unnotarized=1; shift ;;
       --configure-claude) configure_claude=1; shift ;;
       --uninstall) uninstall=1; shift ;;
       -h|--help)
@@ -170,7 +173,9 @@ main() {
   verify_sha256 "$tmp/$name.tar.gz.sha256" "$tmp/$name.tar.gz" "$name.tar.gz"
 
   tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
-  PLAYPILOT_CONFIGURE_CLAUDE="$configure_claude" bash "$tmp/$name/install.sh"
+  PLAYPILOT_CONFIGURE_CLAUDE="$configure_claude" \
+    PLAYPILOT_ALLOW_UNNOTARIZED="$allow_unnotarized" \
+    bash "$tmp/$name/install.sh"
 }
 
 # 包在函式中最後才呼叫，避免 curl | bash 下載中斷時執行到不完整的腳本

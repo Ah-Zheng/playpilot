@@ -14,6 +14,27 @@ import { BrowserSession, type LaunchOptions } from './browser.js';
 import { BROWSER_ENV_VAR, parseBrowserPreference, type BrowserPreference } from '@playpilot/shared';
 
 const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+const MAX_IPC_LINE_BYTES = 2 * 1024 * 1024;
+
+export function parseDaemonRequestLine(line: string): DaemonRequest | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  const record = parsed as Record<string, unknown>;
+  if (typeof record['id'] !== 'string' || record['id'].length === 0) {
+    return null;
+  }
+  if (typeof record['action'] !== 'string' || record['action'].length === 0) {
+    return null;
+  }
+  return parsed as DaemonRequest;
+}
 
 export interface DaemonOptions {
   headed: boolean;
@@ -46,6 +67,7 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
 
   await fs.mkdir(stateDir, { recursive: true, mode: 0o700 });
+  await fs.chmod(stateDir, 0o700);
   await safeUnlink(socketPath);
 
   const session = new BrowserSession();
@@ -248,6 +270,15 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
             shouldStop: false,
           };
         }
+        default: {
+          const rawReq = req as unknown as Record<string, unknown>;
+          const reqId = typeof rawReq['id'] === 'string' ? rawReq['id'] : 'unknown';
+          const unknownAction = String(rawReq['action']);
+          return {
+            res: { id: reqId, ok: false, error: `不支援的指令動作: ${unknownAction}` },
+            shouldStop: false,
+          };
+        }
       }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
@@ -257,32 +288,55 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
 
   server.on('connection', (socket) => {
     let buffer = '';
+    let bufferBytes = 0;
+    let rejected = false;
     socket.setEncoding('utf8');
+    socket.on('error', () => {
+      // 忽略客戶端提前斷線造成的 EPIPE / ECONNRESET，保護常駐 Daemon
+    });
+
+    const safeReplyAndEnd = (payload: DaemonResponse, afterWrite?: () => void): void => {
+      if (socket.destroyed || socket.writableEnded) return;
+      socket.end(`${JSON.stringify(payload)}\n`, afterWrite);
+    };
 
     socket.on('data', (chunk: string) => {
+      if (rejected) return;
       buffer += chunk;
+      bufferBytes += Buffer.byteLength(chunk, 'utf8');
+      if (bufferBytes > MAX_IPC_LINE_BYTES) {
+        rejected = true;
+        buffer = '';
+        bufferBytes = 0;
+        socket.pause();
+        const errRes: DaemonResponse = { id: 'unknown', ok: false, error: 'IPC 請求超過大小上限（2MB）' };
+        safeReplyAndEnd(errRes, () => socket.destroy());
+        return;
+      }
       let newlineIdx = buffer.indexOf('\n');
       while (newlineIdx !== -1) {
         const line = buffer.slice(0, newlineIdx).trim();
         buffer = buffer.slice(newlineIdx + 1);
+        bufferBytes = Buffer.byteLength(buffer, 'utf8');
         if (line.length > 0) {
           resetIdleTimer();
+          rejected = true;
           void (async () => {
-            let parsed: DaemonRequest;
-            try {
-              parsed = JSON.parse(line) as DaemonRequest;
-            } catch {
-              const errRes: DaemonResponse = { id: 'unknown', ok: false, error: '無效的 JSON 請求' };
-              socket.end(`${JSON.stringify(errRes)}\n`);
+            const parsed = parseDaemonRequestLine(line);
+            if (!parsed) {
+              safeReplyAndEnd({ id: 'unknown', ok: false, error: '無效的 JSON 請求格式' });
               return;
             }
             const { res, shouldStop } = await handleRequest(parsed);
-            socket.end(`${JSON.stringify(res)}\n`, () => {
+            safeReplyAndEnd(res, () => {
               if (shouldStop) {
                 void shutdown().then(() => process.exit(0));
               }
             });
-          })();
+          })().catch(() => {
+            if (!socket.destroyed) socket.destroy();
+          });
+          return;
         }
         newlineIdx = buffer.indexOf('\n');
       }

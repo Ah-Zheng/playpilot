@@ -3,8 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildDaemonArgs, readDaemonError } from '../packages/cli/src/client.js';
-import { parseCliArgs } from '../packages/cli/src/daemon/server.js';
+import { parseCliArgs, parseDaemonRequestLine } from '../packages/cli/src/daemon/server.js';
 import { formatDoctorText, getBrowsersPath, runDoctor, type DoctorReport } from '../packages/cli/src/doctor.js';
+import { resolveFillInputValue } from '../packages/cli/src/input.js';
 import { getDaemonErrorPath } from '../packages/cli/src/protocol.js';
 
 describe('doctor / client / server CLI helpers', () => {
@@ -125,5 +126,47 @@ describe('doctor / client / server CLI helpers', () => {
     } finally {
       await fs.rm(fakeHome, { recursive: true, force: true });
     }
+  });
+
+  it('parseDaemonRequestLine 拒絕非物件 JSON、null 與缺少 id/action 的畸形請求', () => {
+    expect(parseDaemonRequestLine('{bad')).toBeNull();
+    expect(parseDaemonRequestLine('null')).toBeNull();
+    expect(parseDaemonRequestLine('[]')).toBeNull();
+    expect(parseDaemonRequestLine('123')).toBeNull();
+    expect(parseDaemonRequestLine('{"action":"status"}')).toBeNull();
+    expect(parseDaemonRequestLine('{"id":"1"}')).toBeNull();
+
+    expect(parseDaemonRequestLine('{"id":"req-1","action":"status"}')).toEqual({
+      id: 'req-1',
+      action: 'status',
+    });
+  });
+
+  it('resolveFillInputValue 強制 --from-env 使用 PLAYPILOT_INPUT_ 前綴並限制 --stdin 大小', async () => {
+    await expect(resolveFillInputValue('direct', { stdin: false })).resolves.toBe('direct');
+    await expect(resolveFillInputValue(undefined, { stdin: false })).rejects.toThrow(/請提供要填入/);
+    await expect(resolveFillInputValue('a', { fromEnv: 'PLAYPILOT_INPUT_X', stdin: false })).rejects.toThrow(
+      /只能擇一/,
+    );
+    await expect(
+      resolveFillInputValue(undefined, { fromEnv: 'ANTHROPIC_API_KEY', stdin: false }, { env: { ANTHROPIC_API_KEY: 'sk-1' } }),
+    ).rejects.toThrow(/PLAYPILOT_INPUT_/);
+    await expect(
+      resolveFillInputValue(
+        undefined,
+        { fromEnv: 'PLAYPILOT_INPUT_TOKEN', stdin: false },
+        { env: { PLAYPILOT_INPUT_TOKEN: 'safe-token' } },
+      ),
+    ).resolves.toBe('safe-token');
+
+    async function* mockStream(chunks: string[]): AsyncGenerator<string> {
+      for (const c of chunks) yield c;
+    }
+    await expect(
+      resolveFillInputValue(undefined, { stdin: true }, { stdin: mockStream(['hello world\n']) }),
+    ).resolves.toBe('hello world');
+    await expect(
+      resolveFillInputValue(undefined, { stdin: true }, { stdin: mockStream(['123456']), maxBytes: 4 }),
+    ).rejects.toThrow(/超過上限/);
   });
 });

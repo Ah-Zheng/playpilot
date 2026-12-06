@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,12 +10,14 @@ export interface ClaudeRequiredEntries {
   excludedCommands: string[];
   allowUnixSockets: string[];
   permissionsAllow: string[];
+  permissionsAsk: string[];
   permissionsDeny: string[];
 }
 
 export interface ClaudeMergeResult {
   merged: Record<string, unknown>;
   added: ClaudeRequiredEntries;
+  removedLegacyWildcards: string[];
   changed: boolean;
 }
 
@@ -34,6 +37,7 @@ export interface ApplyClaudeSettingsResult {
   dryRun: boolean;
   changed: boolean;
   added: ClaudeRequiredEntries;
+  removedLegacyWildcards: string[];
   managedWarnings: string[];
 }
 
@@ -50,10 +54,87 @@ export interface ClaudeConfigInspection {
   settingsExists: boolean;
   missingExcludedCommands: string[];
   missingPermissionsAllow: string[];
+  missingPermissionsAsk: string[];
   missingPermissionsDeny: string[];
   missingAllowUnixSockets: string[];
+  legacyWildcardsPresent: string[];
   parseError?: string;
   managed: ManagedSettingsInspection;
+}
+
+const CLI_BIN_ALIASES = ['playpilot', 'pp'] as const;
+
+/** 日常觀測與互動子指令（顯式白名單，不使用萬用 playpilot * 以防引號或旗標變形繞過 ask） */
+const SAFE_AUTO_PATTERNS = [
+  'start *',
+  'stop',
+  'stop *',
+  'status',
+  'status *',
+  'open *',
+  'snapshot',
+  'snapshot *',
+  'click *',
+  'fill *',
+  'select *',
+  'checkbox *',
+  'hover *',
+  'upload *',
+  'viewport *',
+  'press *',
+  'wait *',
+  'screenshot',
+  'screenshot *',
+  'console',
+  'console *',
+  'network',
+  'network *',
+  'check',
+  'check *',
+  'events',
+  'events *',
+  'ga4',
+  'ga4 *',
+  'intercept *',
+  'perf *',
+  'doctor',
+  'doctor *',
+  'auth list',
+  'auth list *',
+  'auth load *',
+] as const;
+
+/** 涉及執行任意程式碼或寫入／刪除憑證與設定的敏感子指令（須經使用者確認） */
+const ASK_GATED_PATTERNS = [
+  'test *',
+  'eval *',
+  'setup-claude*',
+  'install-browser*',
+  'auth save *',
+  'auth delete *',
+] as const;
+
+/** 需在核准後於沙箱外連接瀏覽器／Daemon 的額外子指令 */
+const EXTRA_UNSANDBOXED_PATTERNS = [
+  'test *',
+  'eval *',
+  'install-browser*',
+  'auth save *',
+  'auth delete *',
+] as const;
+
+const LEGACY_BROAD_EXCLUDED = new Set(['playpilot *', 'pp *']);
+const LEGACY_BROAD_ALLOW = new Set(['Bash(playpilot *)', 'Bash(pp *)']);
+
+function expandCliPatterns(patterns: readonly string[], wrapBash: boolean): string[] {
+  const out: string[] = [];
+  for (const pat of patterns) {
+    for (const bin of CLI_BIN_ALIASES) {
+      const cmd = `${bin} ${pat}`;
+      out.push(wrapBash ? `Bash(${cmd})` : cmd);
+    }
+  }
+  return out;
 }
 
 export function getManagedSettingsPath(platform: NodeJS.Platform = os.platform()): string {
@@ -96,16 +177,26 @@ export function getRequiredClaudeEntries(
 ): ClaudeRequiredEntries {
   const base = toTildePath(stateDir, homeDir);
   return {
-    excludedCommands: ['playpilot *', 'pp *'],
+    excludedCommands: expandCliPatterns(
+      [...SAFE_AUTO_PATTERNS, ...EXTRA_UNSANDBOXED_PATTERNS],
+      false,
+    ),
     allowUnixSockets: [`${base}/daemon.sock`],
     permissionsAllow: [
-      'Bash(playpilot *)',
-      'Bash(pp *)',
+      ...expandCliPatterns(SAFE_AUTO_PATTERNS, true),
       `Read(${base}/screenshots/**)`,
       `Read(${base}/test-results/**)`,
       `Read(${base}/perf/**)`,
     ],
-    permissionsDeny: [`Read(${base}/auth/**)`],
+    permissionsAsk: expandCliPatterns(ASK_GATED_PATTERNS, true),
+    permissionsDeny: [
+      `Read(${base}/auth/**)`,
+      `Read(${base}/policy.json)`,
+      `Edit(${base}/policy.json)`,
+      `Write(${base}/policy.json)`,
+      `Read(${base}/perf/**/trace.json)`,
+      `Read(${base}/test-results/**/*.zip)`,
+    ],
   };
 }
 
@@ -118,8 +209,20 @@ function getStringArray(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === 'string');
 }
 
-function appendMissing(existing: unknown, required: string[]): { next: string[]; added: string[] } {
-  const current = getStringArray(existing);
+function mergeListWithUpgrade(
+  existing: unknown,
+  required: string[],
+  legacyToRetire?: ReadonlySet<string>,
+): { next: string[]; added: string[]; removed: string[] } {
+  const rawCurrent = getStringArray(existing);
+  const removed: string[] = [];
+  const current = rawCurrent.filter((item) => {
+    if (legacyToRetire?.has(item)) {
+      removed.push(item);
+      return false;
+    }
+    return true;
+  });
   const currentSet = new Set(current);
   const added: string[] = [];
   const next = [...current];
@@ -130,7 +233,7 @@ function appendMissing(existing: unknown, required: string[]): { next: string[];
       added.push(item);
     }
   }
-  return { next, added };
+  return { next, added, removed };
 }
 
 export function mergeClaudeSettings(
@@ -144,15 +247,25 @@ export function mergeClaudeSettings(
   const network = isPlainObject(sandbox['network']) ? { ...sandbox['network'] } : {};
   const permissions = isPlainObject(merged['permissions']) ? { ...merged['permissions'] } : {};
 
-  const excluded = appendMissing(sandbox['excludedCommands'], required.excludedCommands);
-  const sockets = appendMissing(network['allowUnixSockets'], required.allowUnixSockets);
-  const allow = appendMissing(permissions['allow'], required.permissionsAllow);
-  const deny = appendMissing(permissions['deny'], required.permissionsDeny);
+  const excluded = mergeListWithUpgrade(
+    sandbox['excludedCommands'],
+    required.excludedCommands,
+    LEGACY_BROAD_EXCLUDED,
+  );
+  const sockets = mergeListWithUpgrade(network['allowUnixSockets'], required.allowUnixSockets);
+  const allow = mergeListWithUpgrade(
+    permissions['allow'],
+    required.permissionsAllow,
+    LEGACY_BROAD_ALLOW,
+  );
+  const ask = mergeListWithUpgrade(permissions['ask'], required.permissionsAsk);
+  const deny = mergeListWithUpgrade(permissions['deny'], required.permissionsDeny);
 
   sandbox['excludedCommands'] = excluded.next;
   network['allowUnixSockets'] = sockets.next;
   sandbox['network'] = network;
   permissions['allow'] = allow.next;
+  permissions['ask'] = ask.next;
   permissions['deny'] = deny.next;
 
   merged['sandbox'] = sandbox;
@@ -162,15 +275,19 @@ export function mergeClaudeSettings(
     excludedCommands: excluded.added,
     allowUnixSockets: sockets.added,
     permissionsAllow: allow.added,
+    permissionsAsk: ask.added,
     permissionsDeny: deny.added,
   };
+  const removedLegacyWildcards = [...excluded.removed, ...allow.removed];
   const changed =
+    removedLegacyWildcards.length > 0 ||
     added.excludedCommands.length > 0 ||
     added.allowUnixSockets.length > 0 ||
     added.permissionsAllow.length > 0 ||
+    added.permissionsAsk.length > 0 ||
     added.permissionsDeny.length > 0;
 
-  return { merged, added, changed };
+  return { merged, added, removedLegacyWildcards, changed };
 }
 
 export async function inspectManagedSettings(
@@ -217,10 +334,12 @@ export async function inspectManagedSettings(
     }
     if (Array.isArray(sandbox['excludedCommands'])) {
       const managedExcluded = getStringArray(sandbox['excludedCommands']);
-      const missing = ['playpilot *', 'pp *'].filter((cmd) => !managedExcluded.includes(cmd));
-      if (missing.length > 0) {
+      const hasAnyPlayPilot = managedExcluded.some(
+        (cmd) => cmd.startsWith('playpilot ') || cmd.startsWith('pp '),
+      );
+      if (!hasAnyPlayPilot) {
         warnings.push(
-          `組織 managed-settings.json 定義了 sandbox.excludedCommands，但未包含 ${missing.join('、')}；若組織政策覆寫個人設定，需請 IT 協助加入白名單`,
+          `組織 managed-settings.json 定義了 sandbox.excludedCommands，但未包含 PlayPilot 指令規則；若組織政策覆寫個人設定，需請 IT 協助加入白名單`,
         );
       }
     }
@@ -247,17 +366,31 @@ export async function inspectClaudeConfig(
     claudeDirExists = false;
   }
 
-  if (!claudeDirExists) {
-    return {
-      claudeDirExists: false,
+  const buildUnparsedInspection = (
+    dirExists: boolean,
+    settingsExists: boolean,
+    parseError?: string,
+  ): ClaudeConfigInspection => {
+    const base: ClaudeConfigInspection = {
+      claudeDirExists: dirExists,
       settingsPath,
-      settingsExists: false,
+      settingsExists,
       missingExcludedCommands: required.excludedCommands,
       missingPermissionsAllow: required.permissionsAllow,
+      missingPermissionsAsk: required.permissionsAsk,
       missingPermissionsDeny: required.permissionsDeny,
       missingAllowUnixSockets: required.allowUnixSockets,
+      legacyWildcardsPresent: [],
       managed,
     };
+    if (parseError !== undefined) {
+      base.parseError = parseError;
+    }
+    return base;
+  };
+
+  if (!claudeDirExists) {
+    return buildUnparsedInspection(false, false);
   }
 
   let raw: string;
@@ -265,70 +398,33 @@ export async function inspectClaudeConfig(
     raw = await fs.readFile(settingsPath, 'utf8');
   } catch (err: unknown) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      return {
-        claudeDirExists: true,
-        settingsPath,
-        settingsExists: false,
-        missingExcludedCommands: required.excludedCommands,
-        missingPermissionsAllow: required.permissionsAllow,
-        missingPermissionsDeny: required.permissionsDeny,
-        missingAllowUnixSockets: required.allowUnixSockets,
-        managed,
-      };
+      return buildUnparsedInspection(true, false);
     }
-    return {
-      claudeDirExists: true,
-      settingsPath,
-      settingsExists: true,
-      missingExcludedCommands: required.excludedCommands,
-      missingPermissionsAllow: required.permissionsAllow,
-      missingPermissionsDeny: required.permissionsDeny,
-      missingAllowUnixSockets: required.allowUnixSockets,
-      parseError: `無法讀取 ${settingsPath}: ${(err as Error).message}`,
-      managed,
-    };
+    return buildUnparsedInspection(true, true, `無法讀取 ${settingsPath}: ${(err as Error).message}`);
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (err: unknown) {
-    return {
-      claudeDirExists: true,
-      settingsPath,
-      settingsExists: true,
-      missingExcludedCommands: required.excludedCommands,
-      missingPermissionsAllow: required.permissionsAllow,
-      missingPermissionsDeny: required.permissionsDeny,
-      missingAllowUnixSockets: required.allowUnixSockets,
-      parseError: `${settingsPath} JSON 格式錯誤: ${(err as Error).message}`,
-      managed,
-    };
+    return buildUnparsedInspection(true, true, `${settingsPath} JSON 格式錯誤: ${(err as Error).message}`);
   }
 
   if (!isPlainObject(parsed)) {
-    return {
-      claudeDirExists: true,
-      settingsPath,
-      settingsExists: true,
-      missingExcludedCommands: required.excludedCommands,
-      missingPermissionsAllow: required.permissionsAllow,
-      missingPermissionsDeny: required.permissionsDeny,
-      missingAllowUnixSockets: required.allowUnixSockets,
-      parseError: `${settingsPath} 根節點必須是 JSON 物件`,
-      managed,
-    };
+    return buildUnparsedInspection(true, true, `${settingsPath} 根節點必須是 JSON 物件`);
   }
 
-  const { added } = mergeClaudeSettings(parsed, { stateDir, homeDir });
+  const { added, removedLegacyWildcards } = mergeClaudeSettings(parsed, { stateDir, homeDir });
   return {
     claudeDirExists: true,
     settingsPath,
     settingsExists: true,
     missingExcludedCommands: added.excludedCommands,
     missingPermissionsAllow: added.permissionsAllow,
+    missingPermissionsAsk: added.permissionsAsk,
     missingPermissionsDeny: added.permissionsDeny,
     missingAllowUnixSockets: added.allowUnixSockets,
+    legacyWildcardsPresent: removedLegacyWildcards,
     managed,
   };
 }
@@ -375,7 +471,10 @@ export async function applyClaudeSettings(
     existing = parsed;
   }
 
-  const { merged, added, changed } = mergeClaudeSettings(existing, { stateDir, homeDir });
+  const { merged, added, removedLegacyWildcards, changed } = mergeClaudeSettings(existing, {
+    stateDir,
+    homeDir,
+  });
   const managed = await inspectManagedSettings(options.managedPath);
   const managedWarnings = [...managed.warnings];
   if (managed.error) {
@@ -390,9 +489,14 @@ export async function applyClaudeSettings(
       await fs.writeFile(backupPath, existingRaw, { mode: 0o600 });
     }
     const content = `${JSON.stringify(merged, null, 2)}\n`;
-    const tmpPath = `${settingsPath}.playpilot.tmp.${process.pid}`;
-    await fs.writeFile(tmpPath, content, 'utf8');
-    await fs.rename(tmpPath, settingsPath);
+    const tmpPath = `${settingsPath}.playpilot.tmp.${crypto.randomUUID()}`;
+    try {
+      await fs.writeFile(tmpPath, content, { encoding: 'utf8', mode: 0o600 });
+      await fs.rename(tmpPath, settingsPath);
+    } catch (err) {
+      await fs.unlink(tmpPath).catch(() => {});
+      throw err;
+    }
   }
 
   return {
@@ -402,6 +506,7 @@ export async function applyClaudeSettings(
     dryRun,
     changed,
     added,
+    removedLegacyWildcards,
     managedWarnings,
   };
 }
@@ -416,14 +521,20 @@ export function formatApplyClaudeSettingsText(result: ApplyClaudeSettingsResult)
     if (result.backupPath) {
       lines.push(`原檔備份：${result.backupPath}`);
     }
+    if (result.removedLegacyWildcards.length > 0) {
+      lines.push(`  - 移除過寬舊規則: ${result.removedLegacyWildcards.join(', ')}`);
+    }
     if (result.added.excludedCommands.length > 0) {
-      lines.push(`  + sandbox.excludedCommands: ${result.added.excludedCommands.join(', ')}`);
+      lines.push(`  + sandbox.excludedCommands: 新增 ${result.added.excludedCommands.length} 項子指令規則`);
     }
     if (result.added.allowUnixSockets.length > 0) {
       lines.push(`  + sandbox.network.allowUnixSockets: ${result.added.allowUnixSockets.join(', ')}`);
     }
     if (result.added.permissionsAllow.length > 0) {
-      lines.push(`  + permissions.allow: ${result.added.permissionsAllow.join(', ')}`);
+      lines.push(`  + permissions.allow: 新增 ${result.added.permissionsAllow.length} 項白名單規則`);
+    }
+    if (result.added.permissionsAsk.length > 0) {
+      lines.push(`  + permissions.ask: ${result.added.permissionsAsk.join(', ')}`);
     }
     if (result.added.permissionsDeny.length > 0) {
       lines.push(`  + permissions.deny: ${result.added.permissionsDeny.join(', ')}`);

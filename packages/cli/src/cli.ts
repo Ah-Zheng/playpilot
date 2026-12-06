@@ -23,6 +23,7 @@ import {
 import { formatPerfText } from './perf/format.js';
 import { runPerfAudit, type PerfAuditOptions } from './perf/runner.js';
 import { formatDoctorText, getBrowsersPath, getPlayPilotVersion, getPlaywrightCliPath, runDoctor } from './doctor.js';
+import { resolveFillInputValue, SAFE_FILL_ENV_PREFIX } from './input.js';
 import {
   applyClaudeSettings,
   formatApplyClaudeSettingsText,
@@ -276,21 +277,35 @@ program
   });
 
 program
-  .command('fill <target> <value>')
-  .description('在指定輸入框填入文字（支援 @eN 編號或 CSS selector）')
+  .command('fill <target> [value]')
+  .description(
+    `在指定輸入框填入文字（支援 @eN / CSS selector，敏感值可用 --from-env ${SAFE_FILL_ENV_PREFIX}* 或 --stdin）`,
+  )
+  .option(
+    '--from-env <var>',
+    `從 ${SAFE_FILL_ENV_PREFIX}* 環境變數讀取要填入的值（避免機密出現在程序參數且防止讀取任意系統密鑰）`,
+  )
+  .option('--stdin', '從標準輸入讀取要填入的值（自動去除結尾單一換行，上限 1MB）', false)
   .option('--json', '以 JSON 格式輸出', false)
-  .action(async (target: string, value: string, opts: { json: boolean }) => {
-    try {
-      const data = await sendCommand<ActionResultData>({ action: 'fill', target, value });
-      if (opts.json) {
-        printJson(data);
-      } else {
-        printActionResult(`填寫 ${target} `, data);
+  .action(
+    async (
+      target: string,
+      directValue: string | undefined,
+      opts: { fromEnv?: string; stdin: boolean; json: boolean },
+    ) => {
+      try {
+        const value = await resolveFillInputValue(directValue, opts);
+        const data = await sendCommand<ActionResultData>({ action: 'fill', target, value });
+        if (opts.json) {
+          printJson(data);
+        } else {
+          printActionResult(`填寫 ${target} `, data);
+        }
+      } catch (err) {
+        handleError(err);
       }
-    } catch (err) {
-      handleError(err);
-    }
-  });
+    },
+  );
 
 program
   .command('select <target> <value>')

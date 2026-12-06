@@ -11,9 +11,11 @@ const outputDir = process.env['PLAYPILOT_TEST_OUTPUT_DIR'] || path.join(getState
 const headed = process.env['PLAYPILOT_TEST_HEADED'] === '1';
 const traceEnabled = process.env['PLAYPILOT_TEST_TRACE'] === '1';
 const jsonMode = process.env['PLAYPILOT_TEST_JSON'] === '1';
-const baseURL = process.env['PLAYPILOT_TEST_BASE_URL'] || process.env['BASE_URL'];
+const envBase = process.env['BASE_URL'] && process.env['BASE_URL'] !== '/' ? process.env['BASE_URL'] : undefined;
+const baseURL = process.env['PLAYPILOT_TEST_BASE_URL'] || envBase;
 const storageState = process.env['PLAYPILOT_TEST_STORAGE_STATE'];
 const browserChannel = process.env['PLAYPILOT_TEST_BROWSER_CHANNEL'];
+const blockServiceWorkers = process.env['PLAYPILOT_TEST_BLOCK_SW'] === '1';
 const rawViewport = process.env['PLAYPILOT_TEST_VIEWPORT'];
 const rawTimeout = process.env['PLAYPILOT_TEST_TIMEOUT_MS'];
 
@@ -31,6 +33,9 @@ if (storageState && storageState.trim().length > 0) {
 }
 if (browserChannel === 'chrome' || browserChannel === 'msedge') {
   useOptions.channel = browserChannel;
+}
+if (blockServiceWorkers) {
+  useOptions.serviceWorkers = 'block';
 }
 if (rawViewport) {
   try {

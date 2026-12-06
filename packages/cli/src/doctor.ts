@@ -7,6 +7,7 @@ import { isDaemonRunning } from './client.js';
 import { inspectClaudeConfig } from './claudeConfig.js';
 import {
   BROWSER_ENV_VAR,
+  formatPolicyLayers,
   getLaunchCandidates,
   loadSecurityPolicy,
   parseBrowserPreference,
@@ -170,16 +171,22 @@ export async function runDoctor(options: RunDoctorOptions = {}): Promise<DoctorR
     const policyOpts: { stateDir?: string; homeDir?: string } = { stateDir };
     if (options.homeDir !== undefined) policyOpts.homeDir = options.homeDir;
     const policy = await loadSecurityPolicy(policyOpts);
+    const originsSummary = formatPolicyLayers(policy.originLayers, policy.allowedOrigins);
+    const uploadSummary = formatPolicyLayers(policy.uploadRootLayers, policy.uploadRoots);
+    const testSummary = formatPolicyLayers(policy.testRootLayers, policy.allowedTestRoots);
     const parts: string[] = [];
     parts.push(
-      policy.allowedOrigins.length > 0
-        ? `allowedOrigins=${policy.allowedOrigins.join(', ')}`
+      originsSummary
+        ? `allowedOrigins=${originsSummary}`
         : 'allowedOrigins=未限制（可用 ~/.playpilot/policy.json 或 PLAYPILOT_ALLOWED_ORIGINS 限縮網域）',
     );
-    if (policy.uploadRoots.length > 0) {
-      parts.push(`uploadRoots=${policy.uploadRoots.join(', ')}`);
+    if (uploadSummary) {
+      parts.push(`uploadRoots=${uploadSummary}`);
     } else {
       parts.push('upload=已啟用敏感路徑黑名單');
+    }
+    if (testSummary) {
+      parts.push(`allowedTestRoots=${testSummary}`);
     }
     if (policy.disableEval) {
       parts.push('eval=已停用');
@@ -222,11 +229,17 @@ export async function runDoctor(options: RunDoctorOptions = {}): Promise<DoctorR
     });
   } else {
     const missingGroups: string[] = [];
+    if (claude.legacyWildcardsPresent.length > 0) {
+      missingGroups.push(`含有過寬舊版規則 ${claude.legacyWildcardsPresent.join(', ')}`);
+    }
     if (claude.missingExcludedCommands.length > 0) {
-      missingGroups.push(`sandbox.excludedCommands 缺少 ${claude.missingExcludedCommands.join(', ')}`);
+      missingGroups.push(`sandbox.excludedCommands 缺少 ${claude.missingExcludedCommands.length} 項規則`);
     }
     if (claude.missingPermissionsAllow.length > 0) {
-      missingGroups.push(`permissions.allow 缺少 ${claude.missingPermissionsAllow.join(', ')}`);
+      missingGroups.push(`permissions.allow 缺少 ${claude.missingPermissionsAllow.length} 項規則`);
+    }
+    if (claude.missingPermissionsAsk.length > 0) {
+      missingGroups.push(`permissions.ask 缺少 ${claude.missingPermissionsAsk.join(', ')}`);
     }
     if (claude.missingAllowUnixSockets.length > 0) {
       missingGroups.push(`sandbox.network.allowUnixSockets 缺少 ${claude.missingAllowUnixSockets.join(', ')}`);

@@ -134,7 +134,7 @@ export async function captureSnapshot(page: Page, options: SnapshotOptions = {})
         const text = (el as HTMLElement).innerText?.replace(/\s+/g, ' ').trim();
         if (text) return text.slice(0, 100);
 
-        if (el instanceof HTMLInputElement && el.value) {
+        if (el instanceof HTMLInputElement && el.type !== 'password' && el.value) {
           return el.value.slice(0, 80);
         }
 

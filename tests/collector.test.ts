@@ -119,6 +119,7 @@ describe('EventCollector', () => {
     expect(shouldInterceptNavigation('external', 'https://a.test/p1', 'https://b.test/p2')).toBe(true);
     expect(shouldInterceptNavigation('/checkout', 'https://a.test/p1', 'https://a.test/checkout?id=1')).toBe(true);
     expect(shouldInterceptNavigation('/^https:\\/\\/pay\\.example\\.test/', 'https://a.test/', 'https://pay.example.test/go')).toBe(true);
+    expect(shouldInterceptNavigation('/[unclosed-regex/', 'https://a.test/', 'https://a.test/x')).toBe(false);
 
     const collector = new EventCollector();
     collector.pushInterceptedNav({

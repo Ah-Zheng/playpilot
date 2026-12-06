@@ -83,6 +83,8 @@ pp test <targets...> \
 
 ## 在 Claude Code 沙箱中使用
 
-`pp test` 會直接啟動瀏覽器進程，在 macOS Claude Code 沙箱內會因 Seatbelt 限制失敗。請使用者在終端機執行 `playpilot setup-claude`（自動寫入 `sandbox.excludedCommands` 與 `Read(~/.playpilot/test-results/**)` 等權限）後重開 Claude Code；執行 `pp test` 時避免與 `|`、`cd &&` 等不在排除清單的指令串接，否則整串命令會落回沙箱而失敗。
+`pp test` 會直接啟動瀏覽器進程，在 macOS Claude Code 沙箱內會因 Seatbelt 限制失敗。請使用者在終端機執行 `playpilot setup-claude`（自動寫入 `sandbox.excludedCommands`、`permissions.ask` 確認門檻與 `Read(~/.playpilot/test-results/**)` 等權限，並阻擋讀取 `*.zip` Trace）後重開 Claude Code；執行 `pp test` 時避免與 `|`、`cd &&` 等不在排除清單的指令串接，否則整串命令會落回沙箱而失敗。
 
-若環境設定了 `~/.playpilot/policy.json` 或 `PLAYPILOT_ALLOWED_ORIGINS` 網域白名單，`pp test` 的 `{ pilot }` fixture 也會同步套用並封鎖白名單以外的請求。
+若環境設定了系統受管政策、`~/.playpilot/policy.json` 或環境變數：
+- **網域白名單（`allowedOrigins` / `PLAYPILOT_ALLOWED_ORIGINS`）**：`@playpilot/test` 會透過自動掛載的安全路由強制封鎖白名單以外的請求與 `file:` 協定（即使測試未解構 `{ pilot }` 亦同樣生效）。
+- **測試目錄白名單（`allowedTestRoots` / `PLAYPILOT_ALLOWED_TEST_ROOTS`）**：`pp test` 啟動前會驗證目標路徑位於允許的測試知識庫目錄內，拒絕執行目錄外的腳本。

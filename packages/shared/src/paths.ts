@@ -22,8 +22,12 @@ export function validateQueueName(name: string): string {
 export function matchesUrlPattern(targetUrl: string, pattern: string): boolean {
   if (pattern.length >= 2 && pattern.startsWith('/') && pattern.endsWith('/')) {
     const body = pattern.slice(1, -1);
-    const regex = new RegExp(body);
-    return regex.test(targetUrl);
+    try {
+      const regex = new RegExp(body);
+      return regex.test(targetUrl);
+    } catch {
+      return false;
+    }
   }
   return targetUrl.includes(pattern);
 }

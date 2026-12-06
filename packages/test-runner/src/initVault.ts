@@ -2,12 +2,15 @@ import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertSafeTargetDir } from '@playpilot/shared';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 
 export interface InitVaultOptions {
   force?: boolean;
+  homeDir?: string;
+  stateDir?: string;
 }
 
 export interface InitVaultResult {
@@ -23,7 +26,10 @@ export async function initTestVault(
   targetDir: string,
   options?: InitVaultOptions,
 ): Promise<InitVaultResult> {
-  const vaultDir = path.resolve(targetDir);
+  const guardOpts: { homeDir?: string; stateDir?: string } = {};
+  if (options?.homeDir !== undefined) guardOpts.homeDir = options.homeDir;
+  if (options?.stateDir !== undefined) guardOpts.stateDir = options.stateDir;
+  const vaultDir = await assertSafeTargetDir(path.resolve(targetDir), guardOpts);
   await fs.mkdir(vaultDir, { recursive: true });
 
   const tsconfigPath = path.join(vaultDir, 'tsconfig.json');

@@ -133,7 +133,7 @@ PLAYPILOT_NOTARY_PROFILE=playpilot-notary \
 pnpm package:macos
 ```
 
-腳本會由內而外簽署包內所有 Mach-O 檔案與 `.app` / `.framework`（hardened runtime、timestamp，保留原本的 entitlements），驗證後送 Apple 公證，並在 `BUILD_INFO` 記錄 `signed` / `notarized`。tar.gz 無法 staple 公證票證，Gatekeeper 首次執行時會連線向 Apple 確認。未公證的包，`install.sh` 會移除 `com.apple.quarantine` 隔離屬性，讓程式可以執行。
+腳本會由內而外簽署包內所有 Mach-O 檔案與 `.app` / `.framework`（hardened runtime、timestamp，保留原本的 entitlements），驗證後送 Apple 公證，並在 `BUILD_INFO` 記錄 `signed` / `notarized`。tar.gz 無法 staple 公證票證，Gatekeeper 首次執行時會連線向 Apple 確認。為避免在公司電腦觸發 EDR 告警，未公證的包預設不自動清除 `com.apple.quarantine`；若確認來源可信，安裝時可明確加上 `--allow-unnotarized`。
 
 ## 常用指令
 
@@ -157,7 +157,7 @@ playpilot install-browser        # 下載 Playwright Chromium（lite 版或缺�
 playpilot snapshot               # 萃取頁面結構與 @eN 編號
 playpilot snapshot -i            # 僅列出可互動元素（最省 Token）
 playpilot snapshot -i --scope "#main" --viewport  # 只看指定區塊、視窗內的元素（預設最多 100 個，--limit 0 取消上限，--full 輸出完整屬性）
-playpilot fill @e2 "hello"       # 填寫表單
+playpilot fill @e2 "hello"       # 填寫表單（敏感值可改用 --from-env PLAYPILOT_INPUT_* 或 --stdin）
 playpilot select @e3 "tw"        # 選擇下拉選單（加 --by-label 可依顯示文字選擇）
 playpilot checkbox @e4           # 勾選核取方塊（加 --uncheck 取消勾選）
 playpilot hover @e5              # 滑鼠懸停於元素
@@ -206,16 +206,17 @@ playpilot auth delete work       # 刪除指定登入態
 
 ### 安全護欄（企業／沙箱環境建議）
 
-- **預設內建**：`playpilot upload` 永遠阻擋上傳敏感目錄（`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.kube`、`~/.claude`、`~/.gemini`、`~/.playpilot/auth`、`/etc`）與敏感檔名（`.env`、`*.pem`、`*.key`、`id_rsa*` 等），並會先解析 symlink 真實路徑。
-- **政策設定檔（`~/.playpilot/policy.json`）**（亦可用環境變數 `PLAYPILOT_ALLOWED_ORIGINS`、`PLAYPILOT_UPLOAD_ROOTS`、`PLAYPILOT_DISABLE_EVAL=1` 覆蓋）：
+- **預設內建**：`playpilot upload` 與自訂 `screenshot [path]` 永遠阻擋存取敏感目錄（`~/.ssh`、`~/.aws`、`~/.config`、`~/.gnupg`、`~/.kube`、`~/.claude`、`~/.gemini`、系統瀏覽器設定檔、`~/.playpilot` 狀態區、`/etc` 等）與敏感檔名（`.env`、`*.pem`、`*.key`、`*.p12`、`*.tfstate`、`id_rsa*` 等），並會向上解析父目錄 symlink 真實路徑。
+- **分層安全政策（`/Library/Application Support/PlayPilot/policy.json`、`~/.playpilot/policy.json` 與環境變數）**（採單調收緊交集，環境變數 `PLAYPILOT_ALLOWED_ORIGINS`、`PLAYPILOT_UPLOAD_ROOTS`、`PLAYPILOT_ALLOWED_TEST_ROOTS`、`PLAYPILOT_DISABLE_EVAL=1` 只能進一步限縮而不可放寬上層設定）：
   ```json
   {
     "allowedOrigins": ["localhost", "127.0.0.1", "*.staging.example.com"],
     "uploadRoots": ["~/Documents/projects"],
+    "allowedTestRoots": ["~/test-vault"],
     "disableEval": false
   }
   ```
-  設定 `allowedOrigins` 後，`playpilot open`、瀏覽器內的所有網路請求（含 `fetch`／導覽）以及 `pp test` 都會只放行白名單內的網域；可用 `playpilot doctor` 確認目前生效的安全政策。
+  設定 `allowedOrigins` 後，`playpilot open`、`pp perf`、瀏覽器內的所有網路請求以及 `pp test` 都會只放行白名單內的網域；可用 `playpilot doctor` 確認目前生效的安全政策。
 
 除 `install-browser` 外，所有指令皆支援 `--json` 輸出結構化 JSON。
 

@@ -1,14 +1,17 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright';
+import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from 'playwright';
 import {
+  assertNavigationUrlAllowed,
+  assertScreenshotOutputAllowed,
   assertUploadPathAllowed,
-  assertUrlAllowed,
   attachNavGuard,
   attachQueueBinding,
   EventCollector,
+  hasActiveOriginPolicy,
+  installContextSecurityGuards,
   installQueueHookInPage,
-  isUrlAllowed,
   launchWithFallback,
   loadSecurityPolicy,
   watchQueuesOnContext,
@@ -71,8 +74,10 @@ export class BrowserSession {
   private securityPolicy: SecurityPolicy = {
     allowedOrigins: [],
     uploadRoots: [],
+    allowedTestRoots: [],
     disableEval: false,
     policyPath: null,
+    policyPaths: [],
   };
 
   private async createContextAndPage(storageStatePath?: string): Promise<void> {
@@ -82,25 +87,18 @@ export class BrowserSession {
     if (this.context) {
       await this.context.close();
     }
-    const contextOptions: { viewport: { width: number; height: number }; storageState?: string } = {
+    const contextOptions: BrowserContextOptions = {
       viewport: { width: 1440, height: 900 },
     };
     if (storageStatePath) {
       contextOptions.storageState = storageStatePath;
     }
-    this.context = await this.browser.newContext(contextOptions);
-    if (this.securityPolicy.allowedOrigins.length > 0) {
-      const allowedOrigins = this.securityPolicy.allowedOrigins;
-      await this.context.route('**/*', async (route) => {
-        const reqUrl = route.request().url();
-        if (!isUrlAllowed(reqUrl, allowedOrigins)) {
-          await route.abort('blockedbyclient');
-          return;
-        }
-        await route.fallback();
-      });
+    if (hasActiveOriginPolicy(this.securityPolicy)) {
+      contextOptions.serviceWorkers = 'block';
     }
-    await attachQueueBinding(this.context, this.collector);
+    this.context = await this.browser.newContext(contextOptions);
+    await installContextSecurityGuards(this.context, this.securityPolicy);
+    await attachQueueBinding(this.context, this.collector, this.watchedQueues);
     for (const queueName of this.watchedQueues) {
       await this.context.addInitScript(installQueueHookInPage, queueName);
     }
@@ -187,7 +185,7 @@ export class BrowserSession {
   }
 
   async open(url: string, waitUntil: WaitUntilState = 'load'): Promise<OpenData> {
-    assertUrlAllowed(url, this.securityPolicy);
+    assertNavigationUrlAllowed(url, this.securityPolicy);
     const page = this.ensurePage();
     this.lastActionPoint = null;
     const before = this.collector.getCounts();
@@ -308,16 +306,18 @@ export class BrowserSession {
     const page = this.ensurePage();
     let outputPath: string;
     if (targetPath) {
-      outputPath = path.resolve(targetPath);
-      await fs.mkdir(path.dirname(outputPath), { recursive: true });
+      outputPath = await assertScreenshotOutputAllowed(path.resolve(targetPath));
+      await fs.mkdir(path.dirname(outputPath), { recursive: true, mode: 0o700 });
     } else {
       const dir = getScreenshotsDir();
-      await fs.mkdir(dir, { recursive: true });
+      await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+      await fs.chmod(dir, 0o700);
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       outputPath = path.join(dir, `shot-${stamp}.png`);
     }
     const capture = async (): Promise<void> => {
       await page.screenshot({ path: outputPath, fullPage, style: HIDE_CURSOR_STYLE });
+      await fs.chmod(outputPath, 0o600);
     };
     const data: ScreenshotData = { path: outputPath, url: page.url(), fullPage };
     if (mark) {
@@ -333,9 +333,18 @@ export class BrowserSession {
     const context = this.ensureContext();
     const authDir = getAuthDir();
     await fs.mkdir(authDir, { recursive: true, mode: 0o700 });
+    await fs.chmod(authDir, 0o700);
     const filePath = getAuthFilePath(name);
-    await context.storageState({ path: filePath });
-    await fs.chmod(filePath, 0o600);
+    const state = await context.storageState();
+    const tmpPath = `${filePath}.tmp.${crypto.randomUUID()}`;
+    try {
+      await fs.writeFile(tmpPath, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+      await fs.chmod(tmpPath, 0o600);
+      await fs.rename(tmpPath, filePath);
+    } catch (err) {
+      await fs.unlink(tmpPath).catch(() => {});
+      throw err;
+    }
     return { name, path: filePath };
   }
 

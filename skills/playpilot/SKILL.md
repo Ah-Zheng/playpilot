@@ -34,6 +34,7 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
    - 依編號操作元素，不要猜測冗長的 CSS selector：
      ```bash
      playpilot fill @e2 "search keyword"
+     playpilot fill @e2 --from-env PLAYPILOT_INPUT_TOKEN  # 敏感值限讀 PLAYPILOT_INPUT_* 或 --stdin，防洩漏主機密鑰
      playpilot select @e3 "option-value"   # 下拉選單（可加 --by-label 依顯示文字選）
      playpilot checkbox @e4                # 勾選核取方塊／單選（加 --uncheck 取消勾選）
      playpilot hover @e5                   # 懸停顯示選單或 Tooltip
@@ -121,26 +122,46 @@ macOS 上 Claude Code 的 Bash 沙箱（Seatbelt）會讓 Chromium 直接崩潰�
    ```json
    {
      "sandbox": {
-       "excludedCommands": ["playpilot *", "pp *"],
+       "excludedCommands": ["playpilot open *", "pp open *", "...（各安全子指令）"],
        "network": {
          "allowUnixSockets": ["~/.playpilot/daemon.sock"]
        }
      },
      "permissions": {
        "allow": [
-         "Bash(playpilot *)",
-         "Bash(pp *)",
+         "Bash(playpilot open *)",
+         "Bash(pp open *)",
+         "...（顯式列出觀測與基本互動子指令，不使用萬用 playpilot *）",
          "Read(~/.playpilot/screenshots/**)",
          "Read(~/.playpilot/test-results/**)",
          "Read(~/.playpilot/perf/**)"
        ],
+       "ask": [
+         "Bash(playpilot test *)",
+         "Bash(pp test *)",
+         "Bash(playpilot eval *)",
+         "Bash(pp eval *)",
+         "Bash(playpilot setup-claude*)",
+         "Bash(pp setup-claude*)",
+         "Bash(playpilot install-browser*)",
+         "Bash(pp install-browser*)",
+         "Bash(playpilot auth save *)",
+         "Bash(pp auth save *)",
+         "Bash(playpilot auth delete *)",
+         "Bash(pp auth delete *)"
+       ],
        "deny": [
-         "Read(~/.playpilot/auth/**)"
+         "Read(~/.playpilot/auth/**)",
+         "Read(~/.playpilot/policy.json)",
+         "Edit(~/.playpilot/policy.json)",
+         "Write(~/.playpilot/policy.json)",
+         "Read(~/.playpilot/perf/**/trace.json)",
+         "Read(~/.playpilot/test-results/**/*.zip)"
        ]
      }
    }
    ```
-   被排除的指令會在沙箱外執行，Daemon 與瀏覽器也不受沙箱保護；要不要這樣做，由使用者決定。設定完成後需重開 Claude Code，可用 `playpilot doctor` 確認設定狀態與組織 `managed-settings.json` 是否衝突。
+   依 Claude Code `deny -> ask -> allow` 評估順序，日常網頁互動與觀測免確認自動執行，涉及任意腳本執行（`test` / `eval`）或設定異動則由使用者確認把關，並阻擋讀取登入態、`policy.json` 與含網路標頭的 Trace 檔。設定完成後需重開 Claude Code，可用 `playpilot doctor` 確認設定狀態與組織 `managed-settings.json` 是否衝突。
 2. **串接時每一段都必須符合 `excludedCommands`**：沙箱套用在整個 Bash 呼叫上，用 `&&`、`;`、`|` 串接時，只要有任何一段不在清單內，整串都會留在沙箱內執行而失敗。常見的例子有 `head`、`tail`、`cd`、`> file`、`$(...)`。playpilot 本身的輸出已經很精簡，不需要再接 pipe 截斷：
    ```bash
    # ✅ 每一段都是 playpilot
@@ -159,4 +180,4 @@ macOS 上 Claude Code 的 Bash 沙箱（Seatbelt）會讓 Chromium 直接崩潰�
 - `--limit 0` 與 `--full` 會輸出完整內容，只在預設摘要不足以定位問題時使用。
 - 需要程式解析時為指令加上 `--json`（單行 JSON；`console`、`network`、`check` 同樣受 `--limit` 限制）。
 - 嚴禁讀取、印出或提交 `~/.playpilot/auth/*.json` 的內容（內含敏感 Cookie／Token）。
-- **安全護欄**：`upload` 預設禁止上傳敏感目錄（`~/.ssh`、`~/.aws`、`~/.claude`、`~/.playpilot/auth`、`/etc` 等）與敏感檔名（`.env`、`*.pem`、`*.key` 等）。企業環境可在 `~/.playpilot/policy.json` 或環境變數設定網域白名單（`PLAYPILOT_ALLOWED_ORIGINS`）、上傳允許目錄（`PLAYPILOT_UPLOAD_ROOTS`）與停用 `eval`（`PLAYPILOT_DISABLE_EVAL=1`）；若遇安全政策封鎖，應回報使用者而非嘗試繞過。
+- **安全護欄**：`upload` 與自訂 `screenshot [path]` 預設禁止存取敏感目錄（`~/.ssh`、`~/.aws`、`~/.config`、`~/.claude`、系統瀏覽器設定檔、`~/.playpilot` 狀態區、`/etc` 等）與敏感檔名（`.env`、`*.pem`、`*.key`、`*.p12`、`*.tfstate` 等），且 `screenshot` 自訂路徑只接受 `.png/.jpg/.jpeg`。企業環境可於 `/Library/Application Support/PlayPilot/policy.json`（系統受管）、`~/.playpilot/policy.json` 或環境變數設定網域白名單（`PLAYPILOT_ALLOWED_ORIGINS`）、上傳允許目錄（`PLAYPILOT_UPLOAD_ROOTS`）、測試允許目錄（`PLAYPILOT_ALLOWED_TEST_ROOTS`）與停用 `eval`（`PLAYPILOT_DISABLE_EVAL=1`）；多層政策採單調收緊（交集）不可放寬，若遇安全政策封鎖應回報使用者而非嘗試繞過。

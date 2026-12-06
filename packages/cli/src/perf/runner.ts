@@ -3,12 +3,13 @@ import path from 'node:path';
 import { chromium, type BrowserContextOptions } from 'playwright';
 import {
   aggregatePerfRuns,
-  assertUrlAllowed,
+  assertNavigationUrlAllowed,
   BROWSER_ENV_VAR,
   computeCoverageSummary,
   getAuthFilePath,
   getPerfDir,
-  isUrlAllowed,
+  hasActiveOriginPolicy,
+  installContextSecurityGuards,
   launchWithFallback,
   loadSecurityPolicy,
   parseBrowserPreference,
@@ -98,7 +99,7 @@ export async function runPerfAudit(options: PerfAuditOptions): Promise<PerfRepor
   }
 
   const securityPolicy = await loadSecurityPolicy();
-  assertUrlAllowed(targetUrl, securityPolicy);
+  assertNavigationUrlAllowed(targetUrl, securityPolicy);
 
   let storageStatePath: string | undefined;
   if (options.authProfile) {
@@ -142,6 +143,9 @@ export async function runPerfAudit(options: PerfAuditOptions): Promise<PerfRepor
       if (storageStatePath) {
         contextOptions.storageState = storageStatePath;
       }
+      if (hasActiveOriginPolicy(securityPolicy)) {
+        contextOptions.serviceWorkers = 'block';
+      }
 
       const context = await browser.newContext(contextOptions);
       let tracingActive = false;
@@ -149,17 +153,7 @@ export async function runPerfAudit(options: PerfAuditOptions): Promise<PerfRepor
       const rawFrames: RawScreencastFrame[] = [];
 
       try {
-        if (securityPolicy.allowedOrigins.length > 0) {
-          const allowedOrigins = securityPolicy.allowedOrigins;
-          await context.route('**/*', async (route) => {
-            const reqUrl = route.request().url();
-            if (!isUrlAllowed(reqUrl, allowedOrigins)) {
-              await route.abort('blockedbyclient');
-              return;
-            }
-            await route.fallback();
-          });
-        }
+        await installContextSecurityGuards(context, securityPolicy);
 
         await context.addInitScript(PERF_INIT_SCRIPT);
         const page = await context.newPage();
@@ -186,8 +180,11 @@ export async function runPerfAudit(options: PerfAuditOptions): Promise<PerfRepor
         let artifactDir: string | null = null;
         let tracePath: string | null = null;
         if (isDiagnosticRun && (enableFilmstrip || enableTrace)) {
-          artifactDir = path.join(getPerfDir(), createRunArtifactId());
-          await fs.mkdir(artifactDir, { recursive: true });
+          const perfRoot = getPerfDir();
+          await fs.mkdir(perfRoot, { recursive: true, mode: 0o700 });
+          await fs.chmod(perfRoot, 0o700);
+          artifactDir = path.join(perfRoot, createRunArtifactId());
+          await fs.mkdir(artifactDir, { recursive: true, mode: 0o700 });
         }
 
         if (isDiagnosticRun && enableCoverage) {
@@ -260,7 +257,7 @@ export async function runPerfAudit(options: PerfAuditOptions): Promise<PerfRepor
               screencastActive = false;
             }
             const filmstripDir = path.join(artifactDir, 'filmstrip');
-            await fs.mkdir(filmstripDir, { recursive: true });
+            await fs.mkdir(filmstripDir, { recursive: true, mode: 0o700 });
 
             if (rawFrames.length === 0) {
               const fallbackBuf = await page.screenshot({ type: 'jpeg', quality: 60 });
@@ -276,7 +273,8 @@ export async function runPerfAudit(options: PerfAuditOptions): Promise<PerfRepor
               const frame = sampled[idx]!;
               const seq = String(idx + 1).padStart(2, '0');
               const framePath = path.join(filmstripDir, `frame-${seq}-${frame.timestampMs}ms.jpg`);
-              await fs.writeFile(framePath, Buffer.from(frame.data, 'base64'));
+              await fs.writeFile(framePath, Buffer.from(frame.data, 'base64'), { mode: 0o600 });
+              await fs.chmod(framePath, 0o600);
               savedFrames.push({ timestampMs: frame.timestampMs, path: framePath });
             }
             collectedDiag.filmstrip = savedFrames;
@@ -285,6 +283,7 @@ export async function runPerfAudit(options: PerfAuditOptions): Promise<PerfRepor
           if (enableTrace && tracingActive && tracePath) {
             await browser.stopTracing();
             tracingActive = false;
+            await fs.chmod(tracePath, 0o600);
             collectedDiag.tracePath = tracePath;
           }
 

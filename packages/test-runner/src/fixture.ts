@@ -1,9 +1,10 @@
 import { test as base, expect } from '@playwright/test';
 import {
+  assertTestTargetAllowed,
   attachNavGuard,
   attachQueueBinding,
   EventCollector,
-  isUrlAllowed,
+  installContextSecurityGuards,
   loadSecurityPolicy,
   watchQueuesOnContext,
   type ConsoleEntry,
@@ -15,6 +16,7 @@ import {
   type NetworkEntry,
   type PopupInterceptMode,
   type QueueEventEntry,
+  type SecurityPolicy,
 } from '@playpilot/shared';
 
 export type PilotClearTarget = 'events' | 'ga4' | 'intercepted' | 'console' | 'network';
@@ -42,20 +44,27 @@ export interface PilotFixture {
   clear(targets?: PilotClearTarget[]): void;
 }
 
-export const test = base.extend<{ pilot: PilotFixture }>({
+export const test = base.extend<
+  { pilot: PilotFixture; _securityGuard: void },
+  { _securityPolicy: SecurityPolicy }
+>({
+  _securityPolicy: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => {
+      const policy = await loadSecurityPolicy();
+      await use(policy);
+    },
+    { scope: 'worker' },
+  ],
+  _securityGuard: [
+    async ({ context, _securityPolicy }, use, testInfo) => {
+      await assertTestTargetAllowed(testInfo.file, _securityPolicy);
+      await installContextSecurityGuards(context, _securityPolicy);
+      await use();
+    },
+    { auto: true },
+  ],
   pilot: async ({ context, page }, use) => {
-    const securityPolicy = await loadSecurityPolicy();
-    if (securityPolicy.allowedOrigins.length > 0) {
-      const allowedOrigins = securityPolicy.allowedOrigins;
-      await context.route('**/*', async (route) => {
-        if (!isUrlAllowed(route.request().url(), allowedOrigins)) {
-          await route.abort('blockedbyclient');
-          return;
-        }
-        await route.fallback();
-      });
-    }
-
     const collector = new EventCollector();
     collector.attach(page);
 
@@ -71,7 +80,7 @@ export const test = base.extend<{ pilot: PilotFixture }>({
           throw new Error('pilot.watch() 至少需要一個全域事件佇列名稱');
         }
         if (!bindingAttached) {
-          await attachQueueBinding(context, collector);
+          await attachQueueBinding(context, collector, watchedQueues);
           bindingAttached = true;
         }
         await watchQueuesOnContext(context, page, watchedQueues, list);

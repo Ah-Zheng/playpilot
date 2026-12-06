@@ -188,5 +188,52 @@ test('故意失敗的斷言', async () => {
     await expect(initTestVault(vaultDir, { force: true })).resolves.toMatchObject({
       tsconfigPath: first.tsconfigPath,
     });
+    await expect(
+      initTestVault(path.join(stateDir, 'auth'), { force: true, stateDir }),
+    ).rejects.toThrow(/PlayPilot/);
+    await expect(initTestVault('/etc', { force: true })).rejects.toThrow(/系統設定目錄/);
   });
+
+  it('enforces allowedTestRoots before running specs and enforces allowedOrigins even without { pilot } fixture', async () => {
+    // 1. 測試目錄不在 allowedTestRoots 內時，啟動前直接阻擋
+    const blockedRes = await runCli(['test', vaultDir, '--json'], {
+      PLAYPILOT_HOME: stateDir,
+      PLAYPILOT_ALLOWED_TEST_ROOTS: path.join(stateDir, 'only-this-vault'),
+    });
+    expect(blockedRes.code).not.toBe(0);
+    expect(blockedRes.stderr).toContain('安全政策拒絕執行允許目錄之外的測試腳本');
+
+    // 2. 同時攔截環境變數 BASE_URL 傳入的非白名單網址
+    const blockedBaseRes = await runCli(['test', vaultDir, '--json'], {
+      PLAYPILOT_HOME: stateDir,
+      PLAYPILOT_ALLOWED_ORIGINS: 'https://allowed.corp.example.com',
+      BASE_URL: 'https://evil.example.com',
+    });
+    expect(blockedBaseRes.code).not.toBe(0);
+    expect(blockedBaseRes.stderr).toContain('安全政策已封鎖目標網址');
+
+    // 3. 即使測試只解構原生 { page }（未用 { pilot }），allowedOrigins 仍強制生效攔截白名單外請求
+    baseUrl = await startFixtureServer();
+    const specPath = path.join(vaultDir, 'no-pilot-origin-guard.spec.ts');
+    await fs.writeFile(
+      specPath,
+      `import { test, expect } from '@playpilot/test';
+
+test('未使用 pilot 時仍應攔截非白名單網域', async ({ page }) => {
+  await expect(page.goto('${baseUrl}/checkout')).rejects.toThrow(/ERR_BLOCKED_BY_CLIENT/);
+});
+`,
+      'utf8',
+    );
+
+    const guardRes = await runCli(['test', specPath, '--json'], {
+      PLAYPILOT_HOME: stateDir,
+      PLAYPILOT_ALLOWED_ORIGINS: 'https://allowed.corp.example.com',
+      PLAYPILOT_ALLOWED_TEST_ROOTS: vaultDir,
+    });
+    expect(guardRes.code, `stderr: ${guardRes.stderr}\nstdout: ${guardRes.stdout}`).toBe(0);
+    const guardReport = JSON.parse(guardRes.stdout.trim()) as { ok: boolean; passed: number };
+    expect(guardReport.ok).toBe(true);
+    expect(guardReport.passed).toBe(1);
+  }, 30_000);
 });

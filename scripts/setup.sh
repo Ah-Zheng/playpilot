@@ -22,13 +22,13 @@ echo "    使用 Node.js $(node -v)"
 
 echo "==> [2/6] 檢查 pnpm"
 if ! command -v pnpm >/dev/null 2>&1; then
-  echo "    未偵測到 pnpm，正在全域安裝 pnpm..."
-  npm install -g pnpm
+  echo "錯誤: 未偵測到 pnpm，請先執行 corepack enable 或參閱 https://pnpm.io/installation 安裝後重試" >&2
+  exit 1
 fi
 echo "    使用 pnpm $(pnpm -v)"
 
 echo "==> [3/6] 安裝專案相依套件"
-pnpm install
+pnpm install --frozen-lockfile
 
 echo "==> [4/6] 安裝 Playwright Chromium"
 pnpm exec playwright install chromium

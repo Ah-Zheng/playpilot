@@ -128,6 +128,7 @@ describe('PlayPilot daemon integration', () => {
 
     expect(userInput).toBeDefined();
     expect(secretInput?.value).toBeUndefined();
+    expect(secretInput?.name).toBe('');
     expect(submitBtn).toBeDefined();
 
     await sendCommand({ action: 'fill', target: userInput!.ref, value: 'AhZheng' });
@@ -621,6 +622,14 @@ describe('PlayPilot daemon integration', () => {
       await expect(sendCommand({ action: 'upload', target: '#f', files: [envFile] })).rejects.toThrow(
         /疑似機密檔案/,
       );
+
+      // 啟用安全政策時禁止以 open data: 繞過，且禁止 screenshot 覆寫非圖片或敏感路徑
+      await expect(
+        sendCommand({ action: 'open', url: 'data:text/html,<script>alert(1)</script>' }),
+      ).rejects.toThrow(/安全政策已禁止開啟 data:\/blob: 網址/);
+      await expect(
+        sendCommand({ action: 'screenshot', path: path.join(tmpHome, 'policy.json') }),
+      ).rejects.toThrow(/副檔名/);
     } finally {
       if (origAllowed === undefined) delete process.env['PLAYPILOT_ALLOWED_ORIGINS'];
       else process.env['PLAYPILOT_ALLOWED_ORIGINS'] = origAllowed;

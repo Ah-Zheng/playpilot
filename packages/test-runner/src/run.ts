@@ -6,8 +6,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import {
+  assertNavigationUrlAllowed,
+  assertTestTargetAllowed,
   BROWSER_ENV_VAR,
   getAuthFilePath,
+  getStateDir,
+  hasActiveOriginPolicy,
+  loadSecurityPolicy,
   parseBrowserPreference,
   type BrowserPreference,
   type ViewportData,
@@ -108,6 +113,7 @@ export async function runPlaywrightTests(options: RunPlaywrightTestsOptions): Pr
     throw new Error('請至少指定一個測試檔案或目錄');
   }
 
+  const securityPolicy = await loadSecurityPolicy();
   const resolvedTargets: Array<{ absPath: string; dir: string; isDir: boolean }> = [];
   for (const raw of options.targets) {
     const absPath = path.resolve(raw);
@@ -117,12 +123,20 @@ export async function runPlaywrightTests(options: RunPlaywrightTestsOptions): Pr
     } catch {
       throw new Error(`找不到測試目標: ${raw}`);
     }
+    const realPath = await assertTestTargetAllowed(absPath, securityPolicy);
     const isDir = stat.isDirectory();
     resolvedTargets.push({
-      absPath,
-      dir: isDir ? absPath : path.dirname(absPath),
+      absPath: realPath,
+      dir: isDir ? realPath : path.dirname(realPath),
       isDir,
     });
+  }
+
+  const envBaseUrl =
+    process.env['BASE_URL'] && process.env['BASE_URL'] !== '/' ? process.env['BASE_URL'] : undefined;
+  const effectiveBaseUrl = options.baseUrl ?? envBaseUrl;
+  if (effectiveBaseUrl !== undefined && effectiveBaseUrl.trim().length > 0) {
+    assertNavigationUrlAllowed(effectiveBaseUrl.trim(), securityPolicy);
   }
 
   const testDir = commonParentDir(resolvedTargets.map((t) => t.dir));
@@ -133,7 +147,8 @@ export async function runPlaywrightTests(options: RunPlaywrightTestsOptions): Pr
     }
     const rel = path.relative(testDir, target.absPath).split(path.sep).join('/');
     if (rel.length > 0) {
-      filterArgs.push(escapeRegex(rel));
+      const escaped = escapeRegex(rel);
+      filterArgs.push(target.isDir ? `(?:^|/)${escaped}(?:/|$)` : `(?:^|/)${escaped}$`);
     }
   }
 
@@ -157,13 +172,19 @@ export async function runPlaywrightTests(options: RunPlaywrightTestsOptions): Pr
   const configPath = path.join(__dirname, 'config.js');
   const nodePaths = collectNodePaths();
 
+  const outputDir = path.join(getStateDir(), 'test-results');
+  await fsp.mkdir(outputDir, { recursive: true, mode: 0o700 });
+  await fsp.chmod(outputDir, 0o700);
+
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     NODE_PATH: nodePaths.join(path.delimiter),
     PLAYPILOT_TEST_DIR: testDir,
+    PLAYPILOT_TEST_OUTPUT_DIR: outputDir,
     PLAYPILOT_TEST_HEADED: options.headed ? '1' : '0',
     PLAYPILOT_TEST_TRACE: options.trace ? '1' : '0',
     PLAYPILOT_TEST_JSON: options.json ? '1' : '0',
+    PLAYPILOT_TEST_BLOCK_SW: hasActiveOriginPolicy(securityPolicy) ? '1' : '0',
   };
 
   if (options.baseUrl !== undefined) {

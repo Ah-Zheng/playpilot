@@ -3,6 +3,9 @@ import { extractQueueEventName, type EventCollector } from './collector.js';
 import { validateQueueName } from './paths.js';
 import type { QueueEventEntry, QueuePushMessage } from './types.js';
 
+const MAX_QUEUE_PAYLOAD_BYTES = 256 * 1024;
+const MAX_QUEUE_URL_LENGTH = 4096;
+
 /**
  * 注入於瀏覽器頁面端，攔截指定全域陣列（如 dataLayer）的 push 呼叫並透過 binding 回傳。
  * 此函式會被序列化送到瀏覽器端執行，內部不可引用外部閉包變數。
@@ -36,8 +39,10 @@ export function installQueueHookInPage(queueName: string): void {
       if (value instanceof Date) {
         return value.toISOString();
       }
-      const out: Record<string, unknown> = {};
+      // 使用無原型物件避免 __proto__ 屬性觸發原型鏈污染
+      const out = Object.create(null) as Record<string, unknown>;
       for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (k === '__proto__') continue;
         out[k] = safeClone(v, depth + 1, tracker);
       }
       return out;
@@ -121,11 +126,60 @@ export function installQueueHookInPage(queueName: string): void {
   });
 }
 
+/**
+ * 驗證並清洗來自瀏覽器頁面 binding 的訊息，防止不受信任頁面傳入非法結構、未監聽佇列或巨型 payload。
+ */
+export function parseSafeQueuePushMessage(
+  raw: unknown,
+  watchedQueues?: ReadonlySet<string>,
+  maxBytes: number = MAX_QUEUE_PAYLOAD_BYTES,
+): QueuePushMessage | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  const record = raw as Record<string, unknown>;
+  if (typeof record['queue'] !== 'string' || typeof record['url'] !== 'string') {
+    return null;
+  }
+
+  let queue: string;
+  try {
+    queue = validateQueueName(record['queue']);
+  } catch {
+    return null;
+  }
+
+  if (watchedQueues && !watchedQueues.has(queue)) {
+    return null;
+  }
+
+  let serializedPayload: string;
+  try {
+    serializedPayload = JSON.stringify(record['payload'] ?? null);
+  } catch {
+    return null;
+  }
+
+  if (Buffer.byteLength(serializedPayload, 'utf8') > maxBytes) {
+    return null;
+  }
+
+  return {
+    queue,
+    url: record['url'].slice(0, MAX_QUEUE_URL_LENGTH),
+    payload: record['payload'],
+  };
+}
+
 export async function attachQueueBinding(
   context: BrowserContext,
   collector: EventCollector,
+  watchedQueues?: ReadonlySet<string>,
 ): Promise<void> {
-  await context.exposeBinding('__playpilotQueuePush', (_source, msg: QueuePushMessage) => {
+  await context.exposeBinding('__playpilotQueuePush', (_source, rawMsg: unknown) => {
+    const msg = parseSafeQueuePushMessage(rawMsg, watchedQueues);
+    if (!msg) return;
+
     const eventName = extractQueueEventName(msg.payload);
     const entry: QueueEventEntry = {
       timestamp: new Date().toISOString(),
