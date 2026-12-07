@@ -3,10 +3,14 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import {
   BROWSER_PREFERENCES,
+  buildDefaultScreenshotPath,
+  CLEAR_TARGETS,
   parseBrowserPreference,
   parsePerfPreset,
   PERF_PRESETS,
+  SCREENSHOT_DIR_ENV_VAR,
   type BrowserPreference,
+  type ClearTarget,
 } from '@playpilot/shared';
 import { initTestVault, runPlaywrightTests } from '@playpilot/test/runner';
 import { Command } from 'commander';
@@ -16,6 +20,7 @@ import {
   DEFAULT_LOG_LIMIT,
   DEFAULT_SNAPSHOT_LIMIT,
   formatConsoleLines,
+  formatGa4JsonEntries,
   formatNetworkLines,
   parseLimit,
   takeLast,
@@ -37,6 +42,7 @@ import {
   type AuthLoadData,
   type AuthSaveData,
   type CheckData,
+  type ClearData,
   type ConsoleEntry,
   type ConsoleFilterLevel,
   type EvalData,
@@ -79,13 +85,25 @@ function handleError(err: unknown): void {
 }
 
 function printActionResult(verb: string, data: ActionResultData): void {
-  process.stdout.write(
-    [
-      `${verb}完成`,
-      `URL: ${data.url}`,
-      `本次新增錯誤: console=${data.newConsoleErrors}, network=${data.newNetworkErrors}`,
-    ].join('\n') + '\n',
-  );
+  const lines = [
+    `${verb}完成`,
+    `URL: ${data.url}`,
+    `本次新增錯誤: console=${data.newConsoleErrors}, network=${data.newNetworkErrors}`,
+  ];
+  if (data.screenshotBefore) {
+    const markNote =
+      data.screenshotBefore.marked === undefined
+        ? ''
+        : data.screenshotBefore.marked
+          ? ' (已標記目標位置)'
+          : ' (未標記)';
+    lines.push(`點擊前截圖: ${data.screenshotBefore.path}${markNote}`);
+  }
+  process.stdout.write(lines.join('\n') + '\n');
+}
+
+function collectOption(value: string, previous: string[]): string[] {
+  return [...previous, value];
 }
 
 program
@@ -95,6 +113,8 @@ program
   .option('--idle-minutes <minutes>', '無操作自動關閉分鐘數（0 表示不自動關閉）', '15')
   .option('--auth <name>', '啟動時自動載入已儲存的登入態')
   .option('--browser <source>', `瀏覽器來源：${BROWSER_PREFERENCES.join(' | ')}（預設讀 PLAYPILOT_BROWSER，否則 auto）`)
+  .option('--mobile', '以完整手機裝置模擬啟動（390x844、isMobile、hasTouch、直向）', false)
+  .option('--locale <tag>', '指定瀏覽器語系（例如 zh-TW、en-US；未指定時讀取 PLAYPILOT_LOCALE）')
   .option('--no-cursor', 'headed 模式不顯示假游標與點擊波紋')
   .option('--json', '以 JSON 格式輸出', false)
   .action(
@@ -103,6 +123,8 @@ program
       idleMinutes: string;
       auth?: string;
       browser?: string;
+      mobile: boolean;
+      locale?: string;
       cursor: boolean;
       json: boolean;
     }) => {
@@ -111,12 +133,20 @@ program
       if (Number.isNaN(idleMinutes) || idleMinutes < 0) {
         throw new Error('--idle-minutes 必須為大於等於 0 的數字');
       }
-      const startOpts: StartDaemonOptions = { headed: opts.headed, idleMinutes, cursor: opts.cursor };
+      const startOpts: StartDaemonOptions = {
+        headed: opts.headed,
+        idleMinutes,
+        cursor: opts.cursor,
+        mobile: opts.mobile,
+      };
       if (opts.auth !== undefined) {
         startOpts.authProfile = opts.auth;
       }
       if (opts.browser !== undefined) {
         startOpts.browser = parseBrowserPreference(opts.browser);
+      }
+      if (opts.locale !== undefined) {
+        startOpts.locale = opts.locale;
       }
       const { started } = await ensureDaemon(startOpts);
       const status = await sendCommand<StatusData>({ action: 'status' });
@@ -262,10 +292,22 @@ program
 program
   .command('click <target>')
   .description('點擊指定元素（支援 @eN 編號或 CSS selector）')
+  .option('--screenshot-before <path>', '點擊前截圖並儲存至指定路徑（避免點擊後版面位移導致標記過時）')
+  .option('--mark', '搭配 --screenshot-before 使用：在目標元素位置畫上紅圈標記', false)
   .option('--json', '以 JSON 格式輸出', false)
-  .action(async (target: string, opts: { json: boolean }) => {
+  .action(async (target: string, opts: { screenshotBefore?: string; mark: boolean; json: boolean }) => {
     try {
-      const data = await sendCommand<ActionResultData>({ action: 'click', target });
+      const payload: { action: 'click'; target: string; screenshotBefore?: string; mark?: boolean } = {
+        action: 'click',
+        target,
+      };
+      if (opts.screenshotBefore !== undefined) {
+        payload.screenshotBefore = path.resolve(opts.screenshotBefore);
+        if (opts.mark) {
+          payload.mark = true;
+        }
+      }
+      const data = await sendCommand<ActionResultData>(payload);
       if (opts.json) {
         printJson(data);
       } else {
@@ -411,11 +453,17 @@ program
           tablet: opts.tablet,
           desktop: opts.desktop,
         });
-        const data = await sendCommand<ViewportData>({
+        const vpPayload: { action: 'viewport'; width: number; height: number; mobile?: boolean } = {
           action: 'viewport',
           width: size.width,
           height: size.height,
-        });
+        };
+        if (opts.mobile) {
+          vpPayload.mobile = true;
+        } else if (opts.desktop) {
+          vpPayload.mobile = false;
+        }
+        const data = await sendCommand<ViewportData>(vpPayload);
         if (opts.json) {
           printJson(data);
         } else {
@@ -513,31 +561,57 @@ program
   .description('對當前頁面截圖並輸出檔案路徑')
   .option('--full', '截取完整捲動頁面', false)
   .option('--mark', '在截圖上以紅圈標記最後一次互動（click/fill/hover 等）的位置', false)
+  .option('--mark-target <target>', '在截圖上以紅圈標記指定目標元素（@eN / CSS selector）的即時位置')
   .option('--json', '以 JSON 格式輸出', false)
-  .action(async (targetPath: string | undefined, opts: { full: boolean; mark: boolean; json: boolean }) => {
-    try {
-      const payload: { action: 'screenshot'; path?: string; fullPage: boolean; mark?: boolean } = {
-        action: 'screenshot',
-        fullPage: opts.full,
-      };
-      if (opts.mark) {
-        payload.mark = true;
+  .action(
+    async (
+      targetPath: string | undefined,
+      opts: { full: boolean; mark: boolean; markTarget?: string; json: boolean },
+    ) => {
+      try {
+        const payload: {
+          action: 'screenshot';
+          path?: string;
+          fullPage: boolean;
+          mark?: boolean;
+          markTarget?: string;
+        } = {
+          action: 'screenshot',
+          fullPage: opts.full,
+        };
+        if (opts.markTarget !== undefined) {
+          payload.mark = true;
+          payload.markTarget = opts.markTarget;
+        } else if (opts.mark) {
+          payload.mark = true;
+        }
+        if (targetPath !== undefined) {
+          payload.path = path.resolve(targetPath);
+        } else {
+          const envScreenshotDir = process.env[SCREENSHOT_DIR_ENV_VAR]?.trim();
+          if (envScreenshotDir) {
+            payload.path = buildDefaultScreenshotPath(path.resolve(envScreenshotDir));
+          }
+        }
+        const data = await sendCommand<ScreenshotData>(payload);
+        if (opts.json) {
+          printJson(data);
+        } else {
+          const markLabel =
+            opts.markTarget !== undefined ? `已標記 ${opts.markTarget}` : '已標記最後互動位置';
+          const markNote =
+            data.marked === undefined
+              ? ''
+              : data.marked
+                ? ` (${markLabel})`
+                : ' (未標記：尚無互動或頁面已變更)';
+          process.stdout.write(`截圖已儲存: ${data.path}${markNote}\n`);
+        }
+      } catch (err) {
+        handleError(err);
       }
-      if (targetPath !== undefined) {
-        payload.path = targetPath;
-      }
-      const data = await sendCommand<ScreenshotData>(payload);
-      if (opts.json) {
-        printJson(data);
-      } else {
-        const markNote =
-          data.marked === undefined ? '' : data.marked ? ' (已標記最後互動位置)' : ' (未標記：尚無互動或頁面已變更)';
-        process.stdout.write(`截圖已儲存: ${data.path}${markNote}\n`);
-      }
-    } catch (err) {
-      handleError(err);
-    }
-  });
+    },
+  );
 
 program
   .command('console')
@@ -598,13 +672,18 @@ program
 program
   .command('check')
   .description('一鍵健康檢查（Console 錯誤與失敗網路請求）')
+  .option('--ignore <pattern>', '排除符合子字串或 /regex/ 的錯誤（可重複指定）', collectOption, [])
+  .option('--first-party', '只檢查與當前頁面同 origin 的網路錯誤', false)
   .option('--limit <n>', '每類錯誤最多列出最近幾組（0 表示不限制）', String(DEFAULT_LOG_LIMIT))
   .option('--full', '輸出完整訊息與 URL，不合併重複項', false)
   .option('--json', '以 JSON 格式輸出', false)
-  .action(async (opts: { limit: string; full: boolean; json: boolean }) => {
+  .action(async (opts: { ignore: string[]; firstParty: boolean; limit: string; full: boolean; json: boolean }) => {
     try {
       const limit = parseLimit(opts.limit, DEFAULT_LOG_LIMIT);
-      const data = await sendCommand<CheckData>({ action: 'check' });
+      const payload: { action: 'check'; ignore?: string[]; firstParty?: boolean } = { action: 'check' };
+      if (opts.ignore.length > 0) payload.ignore = opts.ignore;
+      if (opts.firstParty) payload.firstParty = true;
+      const data = await sendCommand<CheckData>(payload);
       if (opts.json) {
         const consoleErrors = takeLast(data.consoleErrors, limit);
         const networkErrors = takeLast(data.networkErrors, limit);
@@ -617,14 +696,18 @@ program
         });
       } else {
         const badge = data.ok ? 'PASS' : 'FAIL';
-        process.stdout.write(
-          [
-            `[${badge}] ${data.url}`,
-            `標題: ${data.title || '(無)'}`,
-            `Console 錯誤: ${data.consoleErrors.length}`,
-            `Network 錯誤: ${data.networkErrors.length}`,
-          ].join('\n') + '\n',
-        );
+        const headerLines = [
+          `[${badge}] ${data.url}`,
+          `標題: ${data.title || '(無)'}`,
+          `Console 錯誤: ${data.consoleErrors.length}`,
+          `Network 錯誤: ${data.networkErrors.length}`,
+        ];
+        if ((data.ignoredConsoleErrors ?? 0) > 0 || (data.ignoredNetworkErrors ?? 0) > 0) {
+          headerLines.push(
+            `已忽略: console=${data.ignoredConsoleErrors ?? 0}, network=${data.ignoredNetworkErrors ?? 0}`,
+          );
+        }
+        process.stdout.write(headerLines.join('\n') + '\n');
         const formatOpts = { limit, full: opts.full };
         writeLines(formatConsoleLines(data.consoleErrors, formatOpts).map((line) => `  - ${line}`));
         writeLines(formatNetworkLines(data.networkErrors, formatOpts).map((line) => `  - ${line}`));
@@ -692,25 +775,97 @@ program
   .command('ga4')
   .description('查看並解析 GA4 /g/collect 網路請求事件')
   .option('--event <name>', '只顯示指定事件名稱（en 參數）')
+  .option('--wait-for <n>', '等待符合條件的 GA4 事件達到至少 N 筆（適用於批次延遲送出）')
+  .option('--timeout <ms>', '搭配 --wait-for 的最長等待毫秒數', '15000')
+  .option('--full', '搭配 --json 時保留完整 /g/collect URL（預設省略以節省 Token）', false)
   .option('--clear', '讀取後清空紀錄', false)
   .option('--json', '以 JSON 格式輸出', false)
-  .action(async (opts: { event?: string; clear: boolean; json: boolean }) => {
-    try {
-      const payload: { action: 'ga4'; eventName?: string; clear: boolean } = {
-        action: 'ga4',
-        clear: opts.clear,
-      };
-      if (opts.event !== undefined) payload.eventName = opts.event;
-      const entries = await sendCommand<Ga4EventEntry[]>(payload);
-      if (opts.json) {
-        printJson(entries);
-      } else if (entries.length === 0) {
-        process.stdout.write('(無 GA4 請求紀錄)\n');
-      } else {
-        for (const e of entries) {
-          const tid = e.measurementId ? ` [${e.measurementId}]` : '';
-          process.stdout.write(`[GA4${tid}] ${e.eventName} ${JSON.stringify(e.params)}\n`);
+  .action(
+    async (opts: {
+      event?: string;
+      waitFor?: string;
+      timeout: string;
+      full: boolean;
+      clear: boolean;
+      json: boolean;
+    }) => {
+      try {
+        const payload: {
+          action: 'ga4';
+          eventName?: string;
+          clear: boolean;
+          waitFor?: number;
+          timeoutMs?: number;
+        } = {
+          action: 'ga4',
+          clear: opts.clear,
+        };
+        if (opts.event !== undefined) payload.eventName = opts.event;
+        let ipcTimeoutMs: number | undefined;
+        if (opts.waitFor !== undefined) {
+          const count = Number(opts.waitFor);
+          if (!Number.isInteger(count) || count <= 0) {
+            throw new Error('--wait-for 必須為正整數');
+          }
+          const timeoutMs = Number(opts.timeout);
+          if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+            throw new Error('--timeout 必須為正整數毫秒');
+          }
+          payload.waitFor = count;
+          payload.timeoutMs = timeoutMs;
+          ipcTimeoutMs = Math.max(timeoutMs + 5_000, 35_000);
         }
+        const entries = await sendCommand<Ga4EventEntry[]>(
+          payload,
+          ipcTimeoutMs !== undefined ? { timeoutMs: ipcTimeoutMs } : {},
+        );
+        if (opts.json) {
+          printJson(formatGa4JsonEntries(entries, opts.full));
+        } else if (entries.length === 0) {
+          process.stdout.write('(無 GA4 請求紀錄)\n');
+        } else {
+          for (const e of entries) {
+            const tid = e.measurementId ? ` [${e.measurementId}]` : '';
+            process.stdout.write(`[GA4${tid}] ${e.eventName} ${JSON.stringify(e.params)}\n`);
+          }
+        }
+      } catch (err) {
+        handleError(err);
+      }
+    },
+  );
+
+program
+  .command('clear [targets...]')
+  .description(`清空指定或全部已收集紀錄而不輸出（可選：${CLEAR_TARGETS.join(' | ')} | all）`)
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (rawTargets: string[], opts: { json: boolean }) => {
+    try {
+      const validTargets = new Set<string>(CLEAR_TARGETS);
+      const parsedTargets: ClearTarget[] = [];
+      let clearAll = rawTargets.length === 0;
+      for (const raw of rawTargets) {
+        const normalized = raw.trim().toLowerCase();
+        if (normalized === 'all') {
+          clearAll = true;
+          continue;
+        }
+        if (!validTargets.has(normalized)) {
+          throw new Error(
+            `不支援的清空目標 "${raw}"，可用項目：${CLEAR_TARGETS.join(', ')}, all`,
+          );
+        }
+        parsedTargets.push(normalized as ClearTarget);
+      }
+      const payload: { action: 'clear'; targets?: ClearTarget[] } = { action: 'clear' };
+      if (!clearAll) {
+        payload.targets = parsedTargets;
+      }
+      const data = await sendCommand<ClearData>(payload);
+      if (opts.json) {
+        printJson(data);
+      } else {
+        process.stdout.write(`已清空紀錄: ${data.cleared.join(', ')}\n`);
       }
     } catch (err) {
       handleError(err);
@@ -827,6 +982,8 @@ const testCmd = program
   .option('--base-url <url>', '設定測試的 baseURL（亦可透過 BASE_URL 環境變數）')
   .option('--headed', '以有視窗模式執行測試', false)
   .option('--viewport <WxH>', '設定裝置尺寸（例如 390x844）')
+  .option('--mobile', '以完整手機裝置模擬執行（390x844、isMobile、hasTouch、直向）', false)
+  .option('--locale <tag>', '指定瀏覽器語系（例如 zh-TW、en-US；未指定時讀取 PLAYPILOT_LOCALE）')
   .option('--browser <source>', `指定瀏覽器來源（${BROWSER_PREFERENCES.join(' | ')}）`)
   .option('--grep <pattern>', '只執行標題符合 pattern 的測試')
   .option('--timeout <ms>', '單一測試逾時毫秒數')
@@ -840,6 +997,8 @@ const testCmd = program
         baseUrl?: string;
         headed: boolean;
         viewport?: string;
+        mobile: boolean;
+        locale?: string;
         browser?: string;
         grep?: string;
         timeout?: string;
@@ -854,6 +1013,7 @@ const testCmd = program
         const runOpts: Parameters<typeof runPlaywrightTests>[0] = {
           targets,
           headed: opts.headed,
+          mobile: opts.mobile,
           trace: opts.trace,
           json: opts.json,
         };
@@ -862,6 +1022,7 @@ const testCmd = program
         if (opts.viewport !== undefined) {
           runOpts.viewport = parseViewportArgs(opts.viewport);
         }
+        if (opts.locale !== undefined) runOpts.locale = opts.locale;
         if (opts.browser !== undefined) {
           runOpts.browser = parseBrowserPreference(opts.browser);
         }

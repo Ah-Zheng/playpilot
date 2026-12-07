@@ -1,3 +1,6 @@
+export const CLEAR_TARGETS = ['events', 'ga4', 'intercepted', 'console', 'network'] as const;
+export type ClearTarget = (typeof CLEAR_TARGETS)[number];
+
 export type ConsoleFilterLevel = 'all' | 'warn' | 'error';
 
 export interface ConsoleEntry {

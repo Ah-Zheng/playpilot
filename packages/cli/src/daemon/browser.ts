@@ -1,22 +1,37 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from 'playwright';
+import {
+  chromium,
+  type Browser,
+  type BrowserContext,
+  type BrowserContextOptions,
+  type CDPSession,
+  type Locator,
+  type Page,
+} from 'playwright';
 import {
   assertNavigationUrlAllowed,
   assertScreenshotOutputAllowed,
   assertUploadPathAllowed,
   attachNavGuard,
   attachQueueBinding,
+  buildDefaultScreenshotPath,
+  CLEAR_TARGETS,
   EventCollector,
   hasActiveOriginPolicy,
   installContextSecurityGuards,
   installQueueHookInPage,
   launchWithFallback,
   loadSecurityPolicy,
+  matchesUrlPattern,
+  MOBILE_DEVICE_PROFILE,
+  resolveLocale,
+  SCREENSHOT_DIR_ENV_VAR,
   watchQueuesOnContext,
   type BrowserPreference,
   type BrowserSource,
+  type ClearTarget,
   type SecurityPolicy,
 } from '@playpilot/shared';
 import {
@@ -29,6 +44,7 @@ import {
   type AuthLoadData,
   type AuthSaveData,
   type CheckData,
+  type ClearData,
   type ConsoleEntry,
   type ConsoleFilterLevel,
   type EvalData,
@@ -57,14 +73,21 @@ export interface LaunchOptions {
   browser?: BrowserPreference;
   /** 是否在頁面上顯示假游標動畫（預設與 headed 相同） */
   cursor?: boolean;
+  /** 是否以完整手機裝置參數啟動 Context */
+  mobile?: boolean;
+  /** 瀏覽器語系（如 zh-TW、en-US），未指定時讀取 PLAYPILOT_LOCALE */
+  locale?: string;
 }
 
 export class BrowserSession {
   private browser: Browser | null = null;
   private context: BrowserContext | null = null;
   private page: Page | null = null;
+  private emulationCdp: CDPSession | null = null;
   private headed = false;
   private cursorEnabled = false;
+  private mobile = false;
+  private locale: string | undefined;
   private lastActionPoint: ActionPoint | null = null;
   private browserSource: BrowserSource = 'bundled';
   private readonly collector = new EventCollector();
@@ -87,9 +110,20 @@ export class BrowserSession {
     if (this.context) {
       await this.context.close();
     }
-    const contextOptions: BrowserContextOptions = {
-      viewport: { width: 1440, height: 900 },
-    };
+    const contextOptions: BrowserContextOptions = this.mobile
+      ? {
+          viewport: { ...MOBILE_DEVICE_PROFILE.viewport },
+          deviceScaleFactor: MOBILE_DEVICE_PROFILE.deviceScaleFactor,
+          isMobile: MOBILE_DEVICE_PROFILE.isMobile,
+          hasTouch: MOBILE_DEVICE_PROFILE.hasTouch,
+          userAgent: MOBILE_DEVICE_PROFILE.userAgent,
+        }
+      : {
+          viewport: { width: 1440, height: 900 },
+        };
+    if (this.locale) {
+      contextOptions.locale = this.locale;
+    }
     if (storageStatePath) {
       contextOptions.storageState = storageStatePath;
     }
@@ -104,6 +138,7 @@ export class BrowserSession {
     }
     const page = await this.context.newPage();
     this.page = page;
+    this.emulationCdp = null;
     this.lastActionPoint = null;
     this.collector.clearAll();
     this.collector.attach(page);
@@ -127,6 +162,8 @@ export class BrowserSession {
     }
     this.headed = options.headed;
     this.cursorEnabled = options.cursor ?? options.headed;
+    this.mobile = Boolean(options.mobile);
+    this.locale = resolveLocale(options.locale);
     const headless = !options.headed;
     const resolved = await launchWithFallback(options.browser ?? 'auto', (source) =>
       source === 'bundled' ? chromium.launch({ headless }) : chromium.launch({ headless, channel: source }),
@@ -211,8 +248,30 @@ export class BrowserSession {
     return captureSnapshot(page, options);
   }
 
-  async click(target: string): Promise<ActionResultData> {
-    return this.withPointerAction(target, 'click', (locator) => locator.click({ timeout: 15_000 }));
+  async click(
+    target: string,
+    options?: { screenshotBefore?: string; mark?: boolean },
+  ): Promise<ActionResultData> {
+    let screenshotBefore: ScreenshotData | undefined;
+    const result = await this.withActionSummary(async (page) => {
+      const locator = await resolveLocator(page, target);
+      const point = await trackPointer(page, locator, 'click', this.cursorEnabled);
+      this.lastActionPoint = point;
+      if (options?.screenshotBefore) {
+        screenshotBefore = await this.captureScreenshotWithPoint(
+          page,
+          options.screenshotBefore,
+          false,
+          Boolean(options.mark),
+          point,
+        );
+      }
+      await locator.click({ timeout: 15_000 });
+    });
+    if (screenshotBefore) {
+      result.screenshotBefore = screenshotBefore;
+    }
+    return result;
   }
 
   async fill(target: string, value: string): Promise<ActionResultData> {
@@ -250,12 +309,32 @@ export class BrowserSession {
     });
   }
 
-  async setViewport(width: number, height: number): Promise<ViewportData> {
+  async setViewport(width: number, height: number, mobile?: boolean): Promise<ViewportData> {
     if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
       throw new Error('viewport 寬與高必須為正整數');
     }
     const page = this.ensurePage();
     await page.setViewportSize({ width, height });
+    if (mobile !== undefined) {
+      // CDP Emulation override 綁定於 CDPSession 生命週期，須保持連線不可立即 detach
+      if (!this.emulationCdp) {
+        this.emulationCdp = await this.ensureContext().newCDPSession(page);
+      }
+      await this.emulationCdp.send('Emulation.setDeviceMetricsOverride', {
+        width,
+        height,
+        deviceScaleFactor: mobile ? MOBILE_DEVICE_PROFILE.deviceScaleFactor : 1,
+        mobile,
+        screenOrientation:
+          height >= width
+            ? { type: 'portraitPrimary', angle: 0 }
+            : { type: 'landscapePrimary', angle: 90 },
+      });
+      await this.emulationCdp.send(
+        'Emulation.setTouchEmulationEnabled',
+        mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false },
+      );
+    }
     return { width, height };
   }
 
@@ -302,18 +381,28 @@ export class BrowserSession {
     return { result };
   }
 
-  async screenshot(targetPath?: string, fullPage = false, mark = false): Promise<ScreenshotData> {
-    const page = this.ensurePage();
+  private async captureScreenshotWithPoint(
+    page: Page,
+    targetPath: string | undefined,
+    fullPage: boolean,
+    mark: boolean,
+    point: ActionPoint | null,
+  ): Promise<ScreenshotData> {
     let outputPath: string;
     if (targetPath) {
       outputPath = await assertScreenshotOutputAllowed(path.resolve(targetPath));
       await fs.mkdir(path.dirname(outputPath), { recursive: true, mode: 0o700 });
     } else {
       const dir = getScreenshotsDir();
-      await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-      await fs.chmod(dir, 0o700);
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      outputPath = path.join(dir, `shot-${stamp}.png`);
+      const candidate = buildDefaultScreenshotPath(dir);
+      if (process.env[SCREENSHOT_DIR_ENV_VAR]?.trim()) {
+        outputPath = await assertScreenshotOutputAllowed(candidate);
+        await fs.mkdir(path.dirname(outputPath), { recursive: true, mode: 0o700 });
+      } else {
+        await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+        await fs.chmod(dir, 0o700);
+        outputPath = candidate;
+      }
     }
     const capture = async (): Promise<void> => {
       await page.screenshot({ path: outputPath, fullPage, style: HIDE_CURSOR_STYLE });
@@ -321,12 +410,27 @@ export class BrowserSession {
     };
     const data: ScreenshotData = { path: outputPath, url: page.url(), fullPage };
     if (mark) {
-      const { marked } = await withActionMarker(page, this.lastActionPoint, capture);
+      const { marked } = await withActionMarker(page, point, capture);
       data.marked = marked;
     } else {
       await capture();
     }
     return data;
+  }
+
+  async screenshot(
+    targetPath?: string,
+    fullPage = false,
+    mark = false,
+    markTarget?: string,
+  ): Promise<ScreenshotData> {
+    const page = this.ensurePage();
+    if (markTarget !== undefined) {
+      const locator = await resolveLocator(page, markTarget);
+      const point = await trackPointer(page, locator, 'move', false);
+      return this.captureScreenshotWithPoint(page, targetPath, fullPage, true, point);
+    }
+    return this.captureScreenshotWithPoint(page, targetPath, fullPage, mark, this.lastActionPoint);
   }
 
   async authSave(name: string): Promise<AuthSaveData> {
@@ -401,7 +505,40 @@ export class BrowserSession {
     return this.collector.getQueueEvents(options);
   }
 
-  getGa4Events(options?: { eventName?: string; clear?: boolean }): Ga4EventEntry[] {
+  async getGa4Events(options?: {
+    eventName?: string;
+    clear?: boolean;
+    waitFor?: number;
+    timeoutMs?: number;
+  }): Promise<Ga4EventEntry[]> {
+    if (options?.waitFor !== undefined) {
+      const targetCount = options.waitFor;
+      if (!Number.isInteger(targetCount) || targetCount <= 0) {
+        throw new Error('--wait-for 必須為正整數');
+      }
+      const timeoutMs = options.timeoutMs ?? 15_000;
+      if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+        throw new Error('--timeout 必須為正整數毫秒');
+      }
+      const deadline = Date.now() + timeoutMs;
+      const queryOpts: { eventName?: string; clear: boolean } = { clear: false };
+      if (options.eventName !== undefined) {
+        queryOpts.eventName = options.eventName;
+      }
+      while (true) {
+        const current = this.collector.getGa4Events(queryOpts);
+        if (current.length >= targetCount) {
+          break;
+        }
+        if (Date.now() >= deadline) {
+          const eventHint = options.eventName ? ` (${options.eventName})` : '';
+          throw new Error(
+            `等待 GA4 事件${eventHint}逾時（${timeoutMs}ms）：預期至少 ${targetCount} 筆，實際僅收到 ${current.length} 筆`,
+          );
+        }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
     return this.collector.getGa4Events(options);
   }
 
@@ -435,6 +572,34 @@ export class BrowserSession {
     return this.collector.getInterceptedNavs(options);
   }
 
+  clear(targets?: ClearTarget[]): ClearData {
+    if (!targets || targets.length === 0) {
+      this.collector.clearAll();
+      return { cleared: [...CLEAR_TARGETS] };
+    }
+    const unique = Array.from(new Set(targets));
+    for (const target of unique) {
+      switch (target) {
+        case 'events':
+          this.collector.clearQueueEvents();
+          break;
+        case 'ga4':
+          this.collector.clearGa4Events();
+          break;
+        case 'intercepted':
+          this.collector.clearInterceptedNavs();
+          break;
+        case 'console':
+          this.collector.clearConsole();
+          break;
+        case 'network':
+          this.collector.clearNetwork();
+          break;
+      }
+    }
+    return { cleared: unique };
+  }
+
   async status(): Promise<StatusData> {
     const page = this.ensurePage();
     const counts = this.collector.getCounts();
@@ -453,17 +618,73 @@ export class BrowserSession {
     };
   }
 
-  async check(): Promise<CheckData> {
+  async check(options?: { ignore?: string[]; firstParty?: boolean }): Promise<CheckData> {
     const page = this.ensurePage();
-    const consoleErrors = this.collector.getConsole('error', false);
-    const networkErrors = this.collector.getNetwork(true, false);
-    return {
+    const rawConsoleErrors = this.collector.getConsole('error', false);
+    const rawNetworkErrors = this.collector.getNetwork(true, false);
+
+    const ignorePatterns = (options?.ignore ?? []).map((p) => p.trim()).filter((p) => p.length > 0);
+    for (const pattern of ignorePatterns) {
+      if (pattern.length >= 2 && pattern.startsWith('/') && pattern.endsWith('/')) {
+        try {
+          new RegExp(pattern.slice(1, -1));
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          throw new Error(`無效的 --ignore 正則表達式 "${pattern}": ${msg}`);
+        }
+      }
+    }
+
+    let pageOrigin: string | null = null;
+    if (options?.firstParty) {
+      try {
+        const parsed = new URL(page.url());
+        if (parsed.origin && parsed.origin !== 'null') {
+          pageOrigin = parsed.origin;
+        }
+      } catch {
+        pageOrigin = null;
+      }
+    }
+
+    const matchesAnyIgnore = (candidates: Array<string | undefined>): boolean => {
+      if (ignorePatterns.length === 0) return false;
+      return candidates.some(
+        (text) => text !== undefined && ignorePatterns.some((pattern) => matchesUrlPattern(text, pattern)),
+      );
+    };
+
+    const consoleErrors = rawConsoleErrors.filter((entry) => !matchesAnyIgnore([entry.text, entry.location]));
+    const networkErrors = rawNetworkErrors.filter((entry) => {
+      if (pageOrigin !== null) {
+        try {
+          const entryOrigin = new URL(entry.url).origin;
+          if (entryOrigin !== pageOrigin) {
+            return false;
+          }
+        } catch {
+          // 無法解析 URL 時保留，避免誤濾
+        }
+      }
+      return !matchesAnyIgnore([entry.url, entry.failureText]);
+    });
+
+    const ignoredConsoleErrors = rawConsoleErrors.length - consoleErrors.length;
+    const ignoredNetworkErrors = rawNetworkErrors.length - networkErrors.length;
+    const hasFilter = ignorePatterns.length > 0 || Boolean(options?.firstParty);
+
+    const result: CheckData = {
       ok: consoleErrors.length === 0 && networkErrors.length === 0,
       url: page.url(),
       title: await page.title(),
       consoleErrors,
       networkErrors,
     };
+    if (hasFilter || ignoredConsoleErrors > 0 || ignoredNetworkErrors > 0) {
+      result.ignoredConsoleErrors = ignoredConsoleErrors;
+      result.ignoredNetworkErrors = ignoredNetworkErrors;
+    }
+    return result;
   }
 
   async close(): Promise<void> {
@@ -472,6 +693,7 @@ export class BrowserSession {
       this.browser = null;
       this.context = null;
       this.page = null;
+      this.emulationCdp = null;
     }
   }
 }

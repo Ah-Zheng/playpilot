@@ -22,6 +22,10 @@ export interface StartDaemonOptions {
   browser?: BrowserPreference;
   /** false 時關閉 headed 模式的假游標動畫 */
   cursor?: boolean;
+  /** 是否以完整手機裝置參數啟動 */
+  mobile?: boolean;
+  /** 瀏覽器語系（如 zh-TW、en-US） */
+  locale?: string;
 }
 
 const SANDBOX_ERROR_PATTERNS = [
@@ -104,6 +108,12 @@ export function buildDaemonArgs(serverEntry: string, options: StartDaemonOptions
   }
   if (options.cursor === false) {
     args.push('--no-cursor');
+  }
+  if (options.mobile) {
+    args.push('--mobile');
+  }
+  if (options.locale !== undefined) {
+    args.push('--locale', options.locale);
   }
   return args;
 }

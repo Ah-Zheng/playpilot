@@ -16,12 +16,14 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
    若目標站需要既有登入態，改用：
    ```bash
    playpilot start --auth <profile>
+   playpilot start --mobile --locale zh-TW  # 完整手機裝置模擬（isMobile/hasTouch/直向）與語系（亦可用 PLAYPILOT_LOCALE）
    playpilot open <url>
    ```
    使用者想在視窗中看你操作時用 `playpilot start --headed`：每次 click／fill／hover 前會顯示假游標與點擊波紋（每個動作約多 0.35 秒；`--no-cursor` 可關閉）。假游標不會出現在 snapshot 與截圖中，也不增加輸出。
 2. **先做健康檢查**：
    ```bash
    playpilot check
+   playpilot check --first-party --ignore sentry.io --ignore "/429/"  # 排除第三方雜訊或指定 pattern
    ```
    若有錯誤，用 `playpilot console --level error` 或 `playpilot network --failed` 查看明細（預設已合併重複項、只留第一行並截短 URL；真的需要 stack 或 query string 時才加 `--full`）。
 3. **觀測頁面並互動（省 Token 原則）**：
@@ -40,8 +42,9 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
      playpilot hover @e5                   # 懸停顯示選單或 Tooltip
      playpilot upload @e6 ./sample.png     # 檔案上傳（支援多檔）
      playpilot click @e7
+     playpilot click @e7 --screenshot-before ./before.png --mark  # 點擊前截圖並標記目標，避免版面位移讓紅圈過時
      playpilot wait --text "搜尋結果"
-     playpilot viewport --mobile           # 切換 RWD 尺寸（亦支援 --tablet / --desktop / 390x844）
+     playpilot viewport --mobile           # 切換完整手機模擬（390x844、touch、直向；亦支援 --tablet / --desktop / 390x844）
      ```
    - 頁面跳轉或 DOM 大幅更新後，重新執行 `playpilot snapshot -i` 取得最新編號；只有局部更新時用 `--scope` 只重抓該區塊。
 4. **埋點與事件驗證（可選）**：
@@ -51,9 +54,15 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
      playpilot open <url>
      playpilot events --event <event-name> --json
      ```
-   - 驗證實際送出的 GA4 `/g/collect` 請求：
+   - 驗證實際送出的 GA4 `/g/collect` 請求（`--json` 預設省略冗長的原始 `url`，需要時才加 `--full`；批次延遲送出可用 `--wait-for <n>` 等待）：
      ```bash
      playpilot ga4 --event <event-name> --json
+     playpilot ga4 --event <event-name> --wait-for 1 --timeout 10000 --json
+     ```
+   - 只清空已收集紀錄不輸出（對應 `pilot.clear()`，可指定 `events`、`ga4`、`console`、`network`、`intercepted` 或省略清空全部）：
+     ```bash
+     playpilot clear events ga4
+     playpilot clear
      ```
    - 點擊會觸發頁面跳轉或開新分頁時，先啟用攔截以避免離開當前頁：
      ```bash
@@ -66,7 +75,7 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
    ```bash
    playpilot screenshot
    ```
-   取得輸出的檔案路徑後，直接用讀檔工具檢視截圖確認版面與視覺狀態。要確認剛才點到哪裡時加 `--mark`，會以紅圈標出最後一次 click／fill／hover 等互動位置（換頁或 URL 變更後不標記，輸出會註明）。截圖很耗 Token，能用 `check` 或 `snapshot` 確認的就不要截圖，也避免使用 `--full`。
+   取得輸出的檔案路徑後，直接用讀檔工具檢視截圖確認版面與視覺狀態（未指定路徑時預設存於 `~/.playpilot/screenshots/`，亦可設定環境變數 `PLAYPILOT_SCREENSHOT_DIR` 指定預設輸出目錄）。要確認點到哪裡時可加 `--mark`（標記最後一次互動位置）或 `--mark-target <@eN|selector>`（即時標記指定元素，避免點擊後位移造成紅圈過時）。截圖很耗 Token，能用 `check` 或 `snapshot` 確認的就不要截圖，也避免使用 `--full`。
 6. **收尾**：
    任務完成後若不需保留瀏覽器，執行 `playpilot stop` 釋放資源（未手動關閉時，Daemon 預設閒置 15 分鐘也會自動回收）。
 

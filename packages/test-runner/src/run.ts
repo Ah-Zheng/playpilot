@@ -14,6 +14,7 @@ import {
   hasActiveOriginPolicy,
   loadSecurityPolicy,
   parseBrowserPreference,
+  resolveLocale,
   type BrowserPreference,
   type ViewportData,
 } from '@playpilot/shared';
@@ -29,6 +30,8 @@ export interface RunPlaywrightTestsOptions {
   baseUrl?: string;
   headed?: boolean;
   viewport?: ViewportData;
+  mobile?: boolean;
+  locale?: string;
   browser?: BrowserPreference;
   grep?: string;
   timeoutMs?: number;
@@ -195,6 +198,13 @@ export async function runPlaywrightTests(options: RunPlaywrightTestsOptions): Pr
   }
   if (options.viewport !== undefined) {
     env['PLAYPILOT_TEST_VIEWPORT'] = JSON.stringify(options.viewport);
+  }
+  if (options.mobile) {
+    env['PLAYPILOT_TEST_MOBILE'] = '1';
+  }
+  const effectiveLocale = resolveLocale(options.locale);
+  if (effectiveLocale !== undefined) {
+    env['PLAYPILOT_TEST_LOCALE'] = effectiveLocale;
   }
   if (browserChannel !== undefined) {
     env['PLAYPILOT_TEST_BROWSER_CHANNEL'] = browserChannel;

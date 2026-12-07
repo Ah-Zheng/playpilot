@@ -236,4 +236,52 @@ test('未使用 pilot 時仍應攔截非白名單網域', async ({ page }) => {
     expect(guardReport.ok).toBe(true);
     expect(guardReport.passed).toBe(1);
   }, 30_000);
+
+  it('supports --mobile, --locale, and pilot.waitForGa4() in pp test', async () => {
+    baseUrl = await startFixtureServer();
+    const specPath = path.join(vaultDir, 'mobile-locale-ga4.spec.ts');
+    await fs.writeFile(
+      specPath,
+      `import { test, expect } from '@playpilot/test';
+
+test('驗證手機模擬、語系與延遲 GA4 等待', async ({ page, pilot }) => {
+  await page.goto('/checkout');
+
+  const env = await page.evaluate(() => ({
+    lang: navigator.language,
+    touch: navigator.maxTouchPoints,
+    orient: screen.orientation?.type,
+    screenWidth: screen.width,
+    screenHeight: screen.height,
+  }));
+  expect(env.lang).toBe('zh-TW');
+  expect(env.touch).toBeGreaterThan(0);
+  expect(env.orient).toBe('portrait-primary');
+  expect(env.screenWidth).toBe(390);
+  expect(env.screenHeight).toBe(844);
+  expect(page.viewportSize()).toEqual({ width: 390, height: 844 });
+
+  await page.evaluate(() => {
+    setTimeout(() => {
+      fetch('/g/collect?v=2&tid=G-MOBILE&en=delayed_tap&epn.step=2', { method: 'POST' });
+    }, 250);
+  });
+
+  const events = await pilot.waitForGa4('delayed_tap', { count: 1, timeout: 5000 });
+  expect(events).toHaveLength(1);
+  expect(events[0]?.params).toMatchObject({ step: 2 });
+});
+`,
+      'utf8',
+    );
+
+    const res = await runCli(
+      ['test', specPath, '--base-url', baseUrl, '--mobile', '--locale', 'zh-TW', '--json'],
+      { PLAYPILOT_HOME: stateDir },
+    );
+    expect(res.code, `stderr: ${res.stderr}\nstdout: ${res.stdout}`).toBe(0);
+    const report = JSON.parse(res.stdout.trim()) as { ok: boolean; passed: number };
+    expect(report.ok).toBe(true);
+    expect(report.passed).toBe(1);
+  }, 30_000);
 });

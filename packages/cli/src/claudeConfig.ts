@@ -95,6 +95,8 @@ const SAFE_AUTO_PATTERNS = [
   'events *',
   'ga4',
   'ga4 *',
+  'clear',
+  'clear *',
   'intercept *',
   'perf *',
   'doctor',

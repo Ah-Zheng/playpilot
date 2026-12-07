@@ -1,4 +1,5 @@
 import type {
+  ClearTarget,
   ConsoleEntry,
   ConsoleFilterLevel,
   InterceptedKind,
@@ -48,6 +49,10 @@ export interface CheckData {
   title: string;
   consoleErrors: ConsoleEntry[];
   networkErrors: NetworkEntry[];
+  /** 使用 --ignore / --first-party 時被排除的 Console 錯誤筆數 */
+  ignoredConsoleErrors?: number;
+  /** 使用 --ignore / --first-party 時被排除的 Network 錯誤筆數 */
+  ignoredNetworkErrors?: number;
 }
 
 export interface SnapshotElement {
@@ -89,6 +94,8 @@ export interface ActionResultData {
   title: string;
   newConsoleErrors: number;
   newNetworkErrors: number;
+  /** 若 click 指定了 --screenshot-before，回傳點擊前截圖資訊 */
+  screenshotBefore?: ScreenshotData;
 }
 
 export interface EvalData {
@@ -97,6 +104,10 @@ export interface EvalData {
 
 export interface WatchQueueData {
   queues: string[];
+}
+
+export interface ClearData {
+  cleared: ClearTarget[];
 }
 
 export interface AuthSaveData {
@@ -122,18 +133,18 @@ export type DaemonRequestPayload =
   | { action: 'status' }
   | { action: 'stop' }
   | { action: 'open'; url: string; waitUntil?: WaitUntilState }
-  | { action: 'screenshot'; path?: string; fullPage?: boolean; mark?: boolean }
+  | { action: 'screenshot'; path?: string; fullPage?: boolean; mark?: boolean; markTarget?: string }
   | { action: 'console'; level?: ConsoleFilterLevel; clear?: boolean }
   | { action: 'network'; failedOnly?: boolean; clear?: boolean }
-  | { action: 'check' }
+  | { action: 'check'; ignore?: string[]; firstParty?: boolean }
   | ({ action: 'snapshot' } & SnapshotOptions)
-  | { action: 'click'; target: string }
+  | { action: 'click'; target: string; screenshotBefore?: string; mark?: boolean }
   | { action: 'fill'; target: string; value: string }
   | { action: 'select'; target: string; value: string; byLabel?: boolean }
   | { action: 'set-checked'; target: string; checked: boolean }
   | { action: 'hover'; target: string }
   | { action: 'upload'; target: string; files: string[] }
-  | { action: 'viewport'; width: number; height: number }
+  | { action: 'viewport'; width: number; height: number; mobile?: boolean }
   | { action: 'press'; key: string }
   | { action: 'wait'; target?: string; text?: string; ms?: number; timeoutMs?: number }
   | { action: 'eval'; expression: string }
@@ -143,10 +154,11 @@ export type DaemonRequestPayload =
   | { action: 'auth-delete'; name: string }
   | { action: 'watch-queue'; names: string[] }
   | { action: 'events'; queue?: string; eventName?: string; clear?: boolean }
-  | { action: 'ga4'; eventName?: string; clear?: boolean }
+  | { action: 'ga4'; eventName?: string; clear?: boolean; waitFor?: number; timeoutMs?: number }
   | { action: 'intercept-set'; navigation?: string; popup?: PopupInterceptMode }
   | { action: 'intercept-status' }
-  | { action: 'intercept-list'; kind?: InterceptedKind; clear?: boolean };
+  | { action: 'intercept-list'; kind?: InterceptedKind; clear?: boolean }
+  | { action: 'clear'; targets?: ClearTarget[] };
 
 export type DaemonRequest = DaemonRequestPayload & { id: string };
 

@@ -7,6 +7,7 @@ import {
   installContextSecurityGuards,
   loadSecurityPolicy,
   watchQueuesOnContext,
+  type ClearTarget,
   type ConsoleEntry,
   type ConsoleFilterLevel,
   type Ga4EventEntry,
@@ -19,7 +20,7 @@ import {
   type SecurityPolicy,
 } from '@playpilot/shared';
 
-export type PilotClearTarget = 'events' | 'ga4' | 'intercepted' | 'console' | 'network';
+export type PilotClearTarget = ClearTarget;
 
 export interface PilotFixture {
   /** 監聽一或多個 window.<queueName> 的 push 呼叫（建議在 page.goto 前呼叫） */
@@ -28,6 +29,11 @@ export interface PilotFixture {
   events(filter?: string | { event?: string; queue?: string }): QueueEventEntry[];
   /** 取得已解析的 GA4 /g/collect 事件 */
   ga4(eventName?: string): Ga4EventEntry[];
+  /** 等待指定 GA4 事件達到目標筆數（預設 count=1、timeout=10000ms） */
+  waitForGa4(
+    eventName?: string,
+    options?: { count?: number; timeout?: number },
+  ): Promise<Ga4EventEntry[]>;
   /** 開啟導覽或新分頁（popup）攔截，避免點擊後跳走無法檢視埋點 */
   intercept(options: { navigation?: string; popup?: PopupInterceptMode }): Promise<void>;
   /** 取得已攔截的導覽／popup 完整紀錄 */
@@ -100,6 +106,34 @@ export const test = base.extend<
         return eventName !== undefined
           ? collector.getGa4Events({ eventName })
           : collector.getGa4Events();
+      },
+
+      async waitForGa4(eventName, options) {
+        const targetCount = options?.count ?? 1;
+        const timeoutMs = options?.timeout ?? 10_000;
+        if (!Number.isInteger(targetCount) || targetCount <= 0) {
+          throw new Error('pilot.waitForGa4() 的 count 必須為正整數');
+        }
+        if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+          throw new Error('pilot.waitForGa4() 的 timeout 必須為正整數毫秒');
+        }
+        const deadline = Date.now() + timeoutMs;
+        while (true) {
+          const entries =
+            eventName !== undefined
+              ? collector.getGa4Events({ eventName })
+              : collector.getGa4Events();
+          if (entries.length >= targetCount) {
+            return entries;
+          }
+          if (Date.now() >= deadline) {
+            const eventHint = eventName ? ` (${eventName})` : '';
+            throw new Error(
+              `等待 GA4 事件${eventHint}逾時（${timeoutMs}ms）：預期至少 ${targetCount} 筆，實際僅收到 ${entries.length} 筆`,
+            );
+          }
+          await new Promise((r) => setTimeout(r, 100));
+        }
       },
 
       async intercept(options) {

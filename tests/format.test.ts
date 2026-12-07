@@ -3,13 +3,14 @@ import { formatSnapshotText, scopeToSelector } from '../packages/cli/src/daemon/
 import {
   firstLine,
   formatConsoleLines,
+  formatGa4JsonEntries,
   formatNetworkLines,
   parseLimit,
   shortenUrl,
   takeLast,
   truncateText,
 } from '../packages/cli/src/format.js';
-import type { ConsoleEntry, NetworkEntry, SnapshotData } from '../packages/cli/src/protocol.js';
+import type { ConsoleEntry, Ga4EventEntry, NetworkEntry, SnapshotData } from '../packages/cli/src/protocol.js';
 
 const ts = '2026-01-01T00:00:00.000Z';
 
@@ -154,5 +155,37 @@ describe('formatSnapshotText', () => {
   it('scopeToSelector 將 @eN 轉為內部屬性 selector', () => {
     expect(scopeToSelector('@e12')).toBe('[data-playpilot-ref="e12"]');
     expect(scopeToSelector(' #main ')).toBe('#main');
+  });
+});
+
+describe('formatGa4JsonEntries', () => {
+  const sample: Ga4EventEntry[] = [
+    {
+      timestamp: ts,
+      url: 'https://www.google-analytics.com/g/collect?v=2&tid=G-TEST&en=deposit&ep.amount=100',
+      measurementId: 'G-TEST',
+      eventName: 'deposit',
+      pageLocation: 'https://example.test/deposit',
+      params: { amount: '100' },
+    },
+  ];
+
+  it('預設省略冗長的原始 url 欄位以節省 Token', () => {
+    const compact = formatGa4JsonEntries(sample, false);
+    expect(compact).toEqual([
+      {
+        timestamp: ts,
+        measurementId: 'G-TEST',
+        eventName: 'deposit',
+        pageLocation: 'https://example.test/deposit',
+        params: { amount: '100' },
+      },
+    ]);
+    expect('url' in compact[0]!).toBe(false);
+  });
+
+  it('full 模式保留完整 url 欄位', () => {
+    const full = formatGa4JsonEntries(sample, true);
+    expect(full).toEqual(sample);
   });
 });

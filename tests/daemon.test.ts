@@ -9,11 +9,13 @@ import {
   parseViewportArgs,
   validateAuthName,
   validateQueueName,
+  type ActionResultData,
   type AuthDeleteData,
   type AuthListData,
   type AuthLoadData,
   type AuthSaveData,
   type CheckData,
+  type ClearData,
   type ConsoleEntry,
   type EvalData,
   type Ga4EventEntry,
@@ -636,5 +638,223 @@ describe('PlayPilot daemon integration', () => {
       if (origDisableEval === undefined) delete process.env['PLAYPILOT_DISABLE_EVAL'];
       else process.env['PLAYPILOT_DISABLE_EVAL'] = origDisableEval;
     }
+  }, 30_000);
+
+  it('clears specific or all collected logs silently via clear action', async () => {
+    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    await sendCommand<WatchQueueData>({ action: 'watch-queue', names: ['dataLayer'] });
+
+    const html = encodeURIComponent(
+      '<!doctype html><html><body><script>console.error("err-1"); window.dataLayer = window.dataLayer || []; window.dataLayer.push({ event: "e1" });</script></body></html>',
+    );
+    await sendCommand<OpenData>({ action: 'open', url: `data:text/html,${html}` });
+
+    expect((await sendCommand<ConsoleEntry[]>({ action: 'console', level: 'error' })).length).toBeGreaterThanOrEqual(1);
+    expect((await sendCommand<QueueEventEntry[]>({ action: 'events' })).length).toBe(1);
+
+    // 只清空 console，不影響 events
+    const partial = await sendCommand<ClearData>({ action: 'clear', targets: ['console'] });
+    expect(partial.cleared).toEqual(['console']);
+    expect(await sendCommand<ConsoleEntry[]>({ action: 'console', level: 'error' })).toEqual([]);
+    expect((await sendCommand<QueueEventEntry[]>({ action: 'events' })).length).toBe(1);
+
+    // 不指定 targets 時清空全部
+    const all = await sendCommand<ClearData>({ action: 'clear' });
+    expect(all.cleared).toEqual(['events', 'ga4', 'intercepted', 'console', 'network']);
+    expect(await sendCommand<QueueEventEntry[]>({ action: 'events' })).toEqual([]);
+  }, 30_000);
+
+  it('respects PLAYPILOT_SCREENSHOT_DIR for default screenshot output and enforces security guard', async () => {
+    const origShotDir = process.env['PLAYPILOT_SCREENSHOT_DIR'];
+    const customDir = await fs.mkdtemp(path.join(os.tmpdir(), 'playpilot-shots-'));
+    process.env['PLAYPILOT_SCREENSHOT_DIR'] = customDir;
+
+    try {
+      daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+      await sendCommand<OpenData>({
+        action: 'open',
+        url: 'data:text/html,<!doctype html><html><body><h1>Shot</h1></body></html>',
+      });
+
+      const shot = await sendCommand<ScreenshotData>({ action: 'screenshot' });
+      expect(path.dirname(shot.path)).toBe(await fs.realpath(customDir));
+      expect((await fs.stat(shot.path)).size).toBeGreaterThan(0);
+
+      // 設為敏感目錄（~/.playpilot/auth）時應被安全護欄阻擋
+      process.env['PLAYPILOT_SCREENSHOT_DIR'] = path.join(tmpHome, 'auth');
+      await expect(sendCommand<ScreenshotData>({ action: 'screenshot' })).rejects.toThrow(/安全護欄/);
+    } finally {
+      if (origShotDir === undefined) delete process.env['PLAYPILOT_SCREENSHOT_DIR'];
+      else process.env['PLAYPILOT_SCREENSHOT_DIR'] = origShotDir;
+      await fs.rm(customDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it('supports screenshot --mark-target and click --screenshot-before with mark', async () => {
+    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    const html = encodeURIComponent(`<!doctype html>
+      <html>
+        <body>
+          <button id="drawer-btn" style="margin-top:40px">開啟抽屜</button>
+          <p id="status">closed</p>
+          <script>
+            document.getElementById('drawer-btn').addEventListener('click', () => {
+              document.getElementById('drawer-btn').style.marginTop = '300px';
+              document.getElementById('status').textContent = 'opened';
+            });
+          </script>
+        </body>
+      </html>`);
+    await sendCommand<OpenData>({ action: 'open', url: `data:text/html;charset=utf-8,${html}` });
+
+    const outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'playpilot-mark-'));
+    try {
+      const targetShotPath = path.join(outDir, 'mark-target.png');
+      const targetShot = await sendCommand<ScreenshotData>({
+        action: 'screenshot',
+        path: targetShotPath,
+        markTarget: '#drawer-btn',
+      });
+      expect(targetShot.marked).toBe(true);
+      expect((await fs.stat(targetShot.path)).size).toBeGreaterThan(0);
+
+      const beforeShotPath = path.join(outDir, 'before-click.png');
+      const clickRes = await sendCommand<ActionResultData>({
+        action: 'click',
+        target: '#drawer-btn',
+        screenshotBefore: beforeShotPath,
+        mark: true,
+      });
+      expect(clickRes.screenshotBefore?.marked).toBe(true);
+      expect(clickRes.screenshotBefore?.path).toBe(await fs.realpath(beforeShotPath));
+      expect((await fs.stat(beforeShotPath)).size).toBeGreaterThan(0);
+
+      const statusText = await sendCommand<EvalData>({
+        action: 'eval',
+        expression: "document.getElementById('status')?.textContent",
+      });
+      expect(statusText.result).toBe('opened');
+    } finally {
+      await fs.rm(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it('supports full mobile emulation and locale on start and dynamic mobile toggle via viewport', async () => {
+    daemon = await startDaemonServer({
+      headed: false,
+      idleTimeoutMs: 0,
+      mobile: true,
+      locale: 'zh-TW',
+    });
+    await sendCommand<OpenData>({
+      action: 'open',
+      url: 'data:text/html,<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><h1>Mobile</h1></body></html>',
+    });
+
+    const initialEnv = await sendCommand<EvalData>({
+      action: 'eval',
+      expression:
+        '({ lang: navigator.language, touch: navigator.maxTouchPoints, orient: screen.orientation?.type, width: window.innerWidth, height: window.innerHeight })',
+    });
+    expect(initialEnv.result).toMatchObject({
+      lang: 'zh-TW',
+      width: 390,
+      height: 844,
+    });
+    const initObj = initialEnv.result as { touch: number; orient: string };
+    expect(initObj.touch).toBeGreaterThan(0);
+    expect(initObj.orient).toBe('portrait-primary');
+
+    // 切回桌機
+    await sendCommand<ViewportData>({ action: 'viewport', width: 1440, height: 900, mobile: false });
+    const desktopEnv = await sendCommand<EvalData>({
+      action: 'eval',
+      expression: '({ touch: navigator.maxTouchPoints, orient: screen.orientation?.type })',
+    });
+    expect(desktopEnv.result).toMatchObject({ touch: 0, orient: 'landscape-primary' });
+
+    // 動態再切回手機
+    await sendCommand<ViewportData>({ action: 'viewport', width: 390, height: 844, mobile: true });
+    const backToMobile = await sendCommand<EvalData>({
+      action: 'eval',
+      expression: '({ touch: navigator.maxTouchPoints, orient: screen.orientation?.type })',
+    });
+    expect(backToMobile.result).toMatchObject({ orient: 'portrait-primary' });
+    expect((backToMobile.result as { touch: number }).touch).toBeGreaterThan(0);
+  }, 30_000);
+
+  it('filters check errors with --ignore and --first-party and waits for delayed GA4 events', async () => {
+    testServer = http.createServer((req, res) => {
+      if (req.url === '/page') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html><html><body>
+          <script>
+            console.error('sentry-timeout-noise');
+            fetch('/api/broken-500');
+            setTimeout(() => {
+              fetch('/g/collect?v=2&tid=G-WAIT&en=delayed_purchase&epn.value=888', { method: 'POST' });
+            }, 300);
+          </script>
+        </body></html>`);
+        return;
+      }
+      if (req.url === '/api/broken-500') {
+        res.writeHead(500);
+        res.end('fail');
+        return;
+      }
+      if (req.url?.startsWith('/g/collect')) {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    const port = await new Promise<number>((resolve) => {
+      testServer!.listen(0, '127.0.0.1', () => {
+        const addr = testServer!.address();
+        resolve(typeof addr === 'object' && addr ? addr.port : 0);
+      });
+    });
+
+    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    await sendCommand<OpenData>({ action: 'open', url: `http://127.0.0.1:${port}/page` });
+
+    // 等待延遲的 GA4 事件送達
+    const ga4 = await sendCommand<Ga4EventEntry[]>({
+      action: 'ga4',
+      eventName: 'delayed_purchase',
+      waitFor: 1,
+      timeoutMs: 5_000,
+    });
+    expect(ga4).toHaveLength(1);
+    expect(ga4[0]?.params).toMatchObject({ value: 888 });
+
+    // 未加 ignore 時 check 應失敗
+    const rawCheck = await sendCommand<CheckData>({ action: 'check' });
+    expect(rawCheck.ok).toBe(false);
+    expect(rawCheck.consoleErrors.length).toBeGreaterThanOrEqual(1);
+    expect(rawCheck.networkErrors.length).toBeGreaterThanOrEqual(1);
+
+    // 加上 ignore 規則後應 PASS 並回報忽略筆數
+    const filteredCheck = await sendCommand<CheckData>({
+      action: 'check',
+      firstParty: true,
+      ignore: ['sentry-timeout', '/broken-500/'],
+    });
+    expect(filteredCheck.ok).toBe(true);
+    expect(filteredCheck.ignoredConsoleErrors).toBeGreaterThanOrEqual(1);
+    expect(filteredCheck.ignoredNetworkErrors).toBeGreaterThanOrEqual(1);
+
+    // 等待不存在的事件應逾時並回報清楚訊息
+    await expect(
+      sendCommand<Ga4EventEntry[]>({
+        action: 'ga4',
+        eventName: 'never_happens',
+        waitFor: 1,
+        timeoutMs: 250,
+      }),
+    ).rejects.toThrow(/等待 GA4 事件 \(never_happens\)逾時/);
   }, 30_000);
 });

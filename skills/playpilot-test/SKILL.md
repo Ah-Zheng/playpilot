@@ -44,16 +44,20 @@ test('商品頁點擊結帳驗證埋點與跳轉', async ({ page, pilot }) => {
 
 ## `{ pilot }` Fixture API 速查
 
-| 方法 | 說明 |
+| 方法 | 回傳結構 / 說明 |
 |---|---|
 | `await pilot.watch(name \| names[])` | 監聽指定 `window.<name>` 全域陣列的 `push` 呼叫（建議於 `page.goto` 前呼叫） |
-| `pilot.events(eventName \| { queue?, event? })` | 取得已收集的全域佇列事件 |
-| `pilot.ga4(eventName?)` | 取得已解析的 GA4 `/g/collect` 事件與 `params` |
+| `pilot.events(eventName \| { queue?, event? })` | 回傳 `QueueEventEntry[]`：`{ timestamp, queue, url, eventName?, payload }`（`payload` 為該次 `push` 的原始物件或陣列） |
+| `pilot.ga4(eventName?)` | 回傳 `Ga4EventEntry[]`：`{ timestamp, url, measurementId?, eventName, pageLocation?, params }`（`params` 為解析後的 `ep.*` / `epn.*` 鍵值對） |
+| `await pilot.waitForGa4(eventName?, { count?, timeout? })` | 等待指定 GA4 事件達到目標筆數（預設 `count=1`、`timeout=10000`ms），避免為批次送出寫死 `waitForTimeout` |
 | `await pilot.intercept({ navigation?, popup? })` | 攔截頁面跳轉（`off` / `all` / `external` / 子字串 / `/regex/`）與新分頁（`off` / `block` / `allow`） |
-| `pilot.intercepted(kind?)` / `pilot.interceptedUrls(kind?)` | 取得被攔截的導覽／popup 紀錄或目標 URL 陣列 |
-| `pilot.errors()` | 回傳 `{ console, network }`（僅含 console error / pageerror 與失敗網路請求） |
-| `pilot.console(level?)` / `pilot.network({ failedOnly? })` | 取得 console 與 network 紀錄 |
+| `pilot.intercepted(kind?)` / `pilot.interceptedUrls(kind?)` | 回傳 `InterceptedNavEntry[]`（`{ timestamp, kind, fromUrl, targetUrl, blocked }`）或 `targetUrl` 字串陣列 |
+| `pilot.errors()` | 回傳 `{ console: ConsoleEntry[], network: NetworkEntry[] }`（僅含 `error`/`pageerror` 與 `failed: true` 請求） |
+| `pilot.console(level?)` | 回傳 `ConsoleEntry[]`：`{ timestamp, level, text, location? }` |
+| `pilot.network({ failedOnly? })` | 回傳 `NetworkEntry[]`：`{ timestamp, method, url, status?, statusText?, resourceType, failed, failureText? }` |
 | `pilot.clear(targets?)` | 清空指定（`events`/`ga4`/`intercepted`/`console`/`network`）或全部紀錄 |
+
+> 注意：`pilot.events()` 每筆外層為 `QueueEventEntry`，推送內容位於 `entry.payload`（例如 `expect(pilot.events('click_cta')[0]?.payload).toMatchObject({ event: 'click_cta' })`）。
 
 ## 執行指令
 
@@ -68,6 +72,8 @@ pp test <targets...> \
   --base-url <url>        # 設定 baseURL（亦可由 BASE_URL 環境變數提供）
   --headed                # 顯示瀏覽器視窗
   --viewport 390x844      # 指定裝置尺寸
+  --mobile                # 完整手機裝置模擬（390x844、isMobile、hasTouch、直向）
+  --locale zh-TW          # 指定瀏覽器語系（亦可由 PLAYPILOT_LOCALE 環境變數提供）
   --browser auto|bundled|chrome|msedge
   --grep <pattern>        # 篩選測試名稱
   --timeout <ms>          # 單一測試逾時毫秒

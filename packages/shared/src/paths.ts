@@ -57,6 +57,23 @@ export const VIEWPORT_PRESETS: Record<'mobile' | 'tablet' | 'desktop', ViewportD
   desktop: { width: 1440, height: 900 },
 };
 
+/** 手機裝置完整模擬參數（直向 390x844、touch、isMobile、iOS Safari UA） */
+export const MOBILE_DEVICE_PROFILE = {
+  viewport: { width: 390, height: 844 },
+  deviceScaleFactor: 3,
+  isMobile: true,
+  hasTouch: true,
+  userAgent:
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+} as const;
+
+export const LOCALE_ENV_VAR = 'PLAYPILOT_LOCALE';
+
+export function resolveLocale(explicit?: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const candidate = explicit?.trim() || env[LOCALE_ENV_VAR]?.trim();
+  return candidate && candidate.length > 0 ? candidate : undefined;
+}
+
 export function parseViewportArgs(
   first?: string,
   second?: string,
@@ -112,8 +129,19 @@ export function getPidPath(): string {
   return path.join(getStateDir(), 'daemon.pid');
 }
 
-export function getScreenshotsDir(): string {
+export const SCREENSHOT_DIR_ENV_VAR = 'PLAYPILOT_SCREENSHOT_DIR';
+
+export function getScreenshotsDir(env: NodeJS.ProcessEnv = process.env): string {
+  const override = env[SCREENSHOT_DIR_ENV_VAR]?.trim();
+  if (override) {
+    return path.resolve(override);
+  }
   return path.join(getStateDir(), 'screenshots');
+}
+
+export function buildDefaultScreenshotPath(dir: string, now: Date = new Date()): string {
+  const stamp = now.toISOString().replace(/[:.]/g, '-');
+  return path.join(dir, `shot-${stamp}.png`);
 }
 
 export function getPerfDir(): string {

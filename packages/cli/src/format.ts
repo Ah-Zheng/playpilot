@@ -1,4 +1,4 @@
-import type { ConsoleEntry, NetworkEntry } from './protocol.js';
+import type { ConsoleEntry, Ga4EventEntry, NetworkEntry } from './protocol.js';
 
 /** console / network / check 文字輸出的預設筆數上限 */
 export const DEFAULT_LOG_LIMIT = 20;
@@ -125,4 +125,20 @@ export function formatNetworkLines(entries: NetworkEntry[], options: LogFormatOp
 function withOmittedNote(lines: string[], omitted: number): string[] {
   if (omitted <= 0) return lines;
   return [`…較早的 ${omitted} 組紀錄未列出（可用 --limit 0 取得全部）`, ...lines];
+}
+
+export type CompactGa4EventEntry = Omit<Ga4EventEntry, 'url'>;
+
+/**
+ * 格式化 GA4 --json 輸出：預設省略冗長的 /g/collect 原始 URL（params 已解析），
+ * 僅在 full=true 時保留完整 url 欄位。
+ */
+export function formatGa4JsonEntries(
+  entries: Ga4EventEntry[],
+  full: boolean,
+): Ga4EventEntry[] | CompactGa4EventEntry[] {
+  if (full) {
+    return entries;
+  }
+  return entries.map(({ url: _url, ...rest }) => rest);
 }

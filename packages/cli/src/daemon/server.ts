@@ -43,6 +43,10 @@ export interface DaemonOptions {
   browser?: BrowserPreference;
   /** 是否顯示假游標動畫（預設與 headed 相同） */
   cursor?: boolean;
+  /** 是否以完整手機裝置參數啟動 Context */
+  mobile?: boolean;
+  /** 瀏覽器語系（如 zh-TW、en-US） */
+  locale?: string;
 }
 
 export interface RunningDaemon {
@@ -80,6 +84,12 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
   }
   if (options.cursor !== undefined) {
     launchOpts.cursor = options.cursor;
+  }
+  if (options.mobile !== undefined) {
+    launchOpts.mobile = options.mobile;
+  }
+  if (options.locale !== undefined) {
+    launchOpts.locale = options.locale;
   }
   await session.launch(launchOpts);
 
@@ -127,7 +137,11 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
           };
         case 'screenshot':
           return {
-            res: { id: req.id, ok: true, data: await session.screenshot(req.path, req.fullPage, req.mark) },
+            res: {
+              id: req.id,
+              ok: true,
+              data: await session.screenshot(req.path, req.fullPage, req.mark, req.markTarget),
+            },
             shouldStop: false,
           };
         case 'console':
@@ -140,18 +154,26 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
             res: { id: req.id, ok: true, data: session.getNetwork(req.failedOnly, req.clear) },
             shouldStop: false,
           };
-        case 'check':
-          return { res: { id: req.id, ok: true, data: await session.check() }, shouldStop: false };
+        case 'check': {
+          const checkOpts: { ignore?: string[]; firstParty?: boolean } = {};
+          if (req.ignore !== undefined) checkOpts.ignore = req.ignore;
+          if (req.firstParty !== undefined) checkOpts.firstParty = req.firstParty;
+          return { res: { id: req.id, ok: true, data: await session.check(checkOpts) }, shouldStop: false };
+        }
         case 'snapshot':
           return {
             res: { id: req.id, ok: true, data: await session.snapshot(req) },
             shouldStop: false,
           };
-        case 'click':
+        case 'click': {
+          const clickOpts: { screenshotBefore?: string; mark?: boolean } = {};
+          if (req.screenshotBefore !== undefined) clickOpts.screenshotBefore = req.screenshotBefore;
+          if (req.mark !== undefined) clickOpts.mark = req.mark;
           return {
-            res: { id: req.id, ok: true, data: await session.click(req.target) },
+            res: { id: req.id, ok: true, data: await session.click(req.target, clickOpts) },
             shouldStop: false,
           };
+        }
         case 'fill':
           return {
             res: { id: req.id, ok: true, data: await session.fill(req.target, req.value) },
@@ -179,7 +201,7 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
           };
         case 'viewport':
           return {
-            res: { id: req.id, ok: true, data: await session.setViewport(req.width, req.height) },
+            res: { id: req.id, ok: true, data: await session.setViewport(req.width, req.height, req.mobile) },
             shouldStop: false,
           };
         case 'press':
@@ -239,11 +261,13 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
           };
         }
         case 'ga4': {
-          const ga4Opts: { eventName?: string; clear?: boolean } = {};
+          const ga4Opts: { eventName?: string; clear?: boolean; waitFor?: number; timeoutMs?: number } = {};
           if (req.eventName !== undefined) ga4Opts.eventName = req.eventName;
           if (req.clear !== undefined) ga4Opts.clear = req.clear;
+          if (req.waitFor !== undefined) ga4Opts.waitFor = req.waitFor;
+          if (req.timeoutMs !== undefined) ga4Opts.timeoutMs = req.timeoutMs;
           return {
-            res: { id: req.id, ok: true, data: session.getGa4Events(ga4Opts) },
+            res: { id: req.id, ok: true, data: await session.getGa4Events(ga4Opts) },
             shouldStop: false,
           };
         }
@@ -270,6 +294,11 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
             shouldStop: false,
           };
         }
+        case 'clear':
+          return {
+            res: { id: req.id, ok: true, data: session.clear(req.targets) },
+            shouldStop: false,
+          };
         default: {
           const rawReq = req as unknown as Record<string, unknown>;
           const reqId = typeof rawReq['id'] === 'string' ? rawReq['id'] : 'unknown';
@@ -392,6 +421,14 @@ export function parseCliArgs(argv: string[]): DaemonOptions {
   }
   if (argv.includes('--no-cursor')) {
     opts.cursor = false;
+  }
+  if (argv.includes('--mobile')) {
+    opts.mobile = true;
+  }
+  const localeIdx = argv.indexOf('--locale');
+  const localeVal = localeIdx !== -1 ? argv[localeIdx + 1] : undefined;
+  if (localeVal !== undefined) {
+    opts.locale = localeVal;
   }
   return opts;
 }
