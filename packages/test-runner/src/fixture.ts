@@ -1,12 +1,19 @@
-import { test as base, expect } from '@playwright/test';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { test as base, expect, type Locator } from '@playwright/test';
 import {
+  assertScreenshotOutputAllowed,
   assertTestTargetAllowed,
   attachNavGuard,
   attachQueueBinding,
   EventCollector,
+  HIDE_CURSOR_STYLE,
   installContextSecurityGuards,
   loadSecurityPolicy,
+  trackPointer,
   watchQueuesOnContext,
+  withActionMarker,
+  type ActionPoint,
   type ClearTarget,
   type ConsoleEntry,
   type ConsoleFilterLevel,
@@ -15,12 +22,46 @@ import {
   type InterceptedKind,
   type InterceptedNavEntry,
   type NetworkEntry,
+  type PointerKind,
   type PopupInterceptMode,
   type QueueEventEntry,
   type SecurityPolicy,
 } from '@playpilot/shared';
 
 export type PilotClearTarget = ClearTarget;
+
+export interface PilotScreenshotOptions {
+  /** 標記紅圈：傳入 Locator / CSS selector 即時標記該元素，或 true 標記最後一次 pilot 互動位置 */
+  mark?: Locator | string | boolean;
+  /** 是否截取完整捲動頁面（預設 false） */
+  fullPage?: boolean;
+  /** 是否保留假游標於截圖中（預設 false 隱藏） */
+  includeCursor?: boolean;
+}
+
+export interface PilotScreenshotResult {
+  path: string;
+  url: string;
+  fullPage: boolean;
+  marked?: boolean;
+}
+
+export interface PilotClickOptions {
+  /** 是否在點擊前移動假游標並播放波紋（未指定時跟隨 --headed / PLAYPILOT_TEST_CURSOR） */
+  cursor?: boolean;
+  /** 點擊前截圖輸出路徑（避免點擊後版面位移導致標記過時） */
+  screenshotBefore?: string;
+  /** 點擊後截圖輸出路徑 */
+  screenshotAfter?: string;
+  /** 搭配 screenshotBefore 時是否畫上目標紅圈（預設 true） */
+  mark?: boolean;
+  /** 截圖時是否保留假游標（預設 false） */
+  includeCursor?: boolean;
+  /** 截圖是否截取完整捲動頁面（預設 false） */
+  fullPage?: boolean;
+  /** 轉傳給 Playwright locator.click() 的原生選項 */
+  clickOptions?: Parameters<Locator['click']>[0];
+}
 
 export interface PilotFixture {
   /** 監聽一或多個 window.<queueName> 的 push 呼叫（建議在 page.goto 前呼叫） */
@@ -48,6 +89,18 @@ export interface PilotFixture {
   network(options?: { failedOnly?: boolean }): NetworkEntry[];
   /** 清空指定或全部已收集紀錄（未傳參數表示清空全部） */
   clear(targets?: PilotClearTarget[]): void;
+  /** 將假游標移動至指定元素並記錄互動座標（支援 Playwright Locator 或 CSS selector） */
+  highlight(
+    target: Locator | string,
+    options?: { kind?: PointerKind; animate?: boolean },
+  ): Promise<ActionPoint | null>;
+  /** 截圖並支援即時元素紅圈標記與假游標顯示控制（受安全護欄保護） */
+  screenshot(targetPath: string, options?: PilotScreenshotOptions): Promise<PilotScreenshotResult>;
+  /** 整合假游標動畫與點擊前／後截圖的點擊 helper（原生支援 Playwright Locator） */
+  click(
+    target: Locator | string,
+    options?: PilotClickOptions,
+  ): Promise<{ before?: PilotScreenshotResult; after?: PilotScreenshotResult }>;
 }
 
 export const test = base.extend<
@@ -78,6 +131,47 @@ export const test = base.extend<
     let bindingAttached = false;
     let navGuardAttached = false;
     let interceptConfig: InterceptConfig = { navigation: 'off', popup: 'off' };
+    let lastActionPoint: ActionPoint | null = null;
+    const defaultCursorEnabled = process.env['PLAYPILOT_TEST_CURSOR'] === '1';
+
+    const toLocator = (target: Locator | string): Locator =>
+      typeof target === 'string' ? page.locator(target) : target;
+
+    const captureScreenshot = async (
+      targetPath: string,
+      options: {
+        point: ActionPoint | null;
+        mark: boolean;
+        fullPage: boolean;
+        includeCursor: boolean;
+      },
+    ): Promise<PilotScreenshotResult> => {
+      const outputPath = await assertScreenshotOutputAllowed(path.resolve(targetPath));
+      await fs.mkdir(path.dirname(outputPath), { recursive: true, mode: 0o700 });
+      const capture = async (): Promise<void> => {
+        const shotOpts: Parameters<typeof page.screenshot>[0] = {
+          path: outputPath,
+          fullPage: options.fullPage,
+        };
+        if (!options.includeCursor) {
+          shotOpts.style = HIDE_CURSOR_STYLE;
+        }
+        await page.screenshot(shotOpts);
+        await fs.chmod(outputPath, 0o600);
+      };
+      const result: PilotScreenshotResult = {
+        path: outputPath,
+        url: page.url(),
+        fullPage: options.fullPage,
+      };
+      if (options.mark) {
+        const { marked } = await withActionMarker(page, options.point, capture);
+        result.marked = marked;
+      } else {
+        await capture();
+      }
+      return result;
+    };
 
     const pilot: PilotFixture = {
       async watch(queueNames) {
@@ -215,6 +309,71 @@ export const test = base.extend<
               break;
           }
         }
+      },
+
+      async highlight(target, options) {
+        const locator = toLocator(target);
+        const animate = options?.animate ?? defaultCursorEnabled;
+        const point = await trackPointer(page, locator, options?.kind ?? 'click', animate);
+        lastActionPoint = point;
+        return point;
+      },
+
+      async screenshot(targetPath, options) {
+        const fullPage = options?.fullPage ?? false;
+        const includeCursor = options?.includeCursor ?? false;
+        const markOpt = options?.mark;
+        if (markOpt === true) {
+          return captureScreenshot(targetPath, {
+            point: lastActionPoint,
+            mark: true,
+            fullPage,
+            includeCursor,
+          });
+        }
+        if (markOpt !== undefined && markOpt !== false) {
+          const locator = toLocator(markOpt);
+          const point = await trackPointer(page, locator, 'move', false);
+          return captureScreenshot(targetPath, {
+            point,
+            mark: true,
+            fullPage,
+            includeCursor,
+          });
+        }
+        return captureScreenshot(targetPath, {
+          point: null,
+          mark: false,
+          fullPage,
+          includeCursor,
+        });
+      },
+
+      async click(target, options) {
+        const locator = toLocator(target);
+        const animate = options?.cursor ?? defaultCursorEnabled;
+        const point = await trackPointer(page, locator, 'click', animate);
+        lastActionPoint = point;
+
+        const out: { before?: PilotScreenshotResult; after?: PilotScreenshotResult } = {};
+        if (options?.screenshotBefore) {
+          out.before = await captureScreenshot(options.screenshotBefore, {
+            point,
+            mark: options.mark ?? true,
+            fullPage: options.fullPage ?? false,
+            includeCursor: options.includeCursor ?? false,
+          });
+        }
+        await locator.click(options?.clickOptions);
+        if (options?.screenshotAfter) {
+          out.after = await captureScreenshot(options.screenshotAfter, {
+            point: null,
+            mark: false,
+            fullPage: options.fullPage ?? false,
+            includeCursor: options.includeCursor ?? false,
+          });
+        }
+        return out;
       },
     };
 

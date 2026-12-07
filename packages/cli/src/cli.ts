@@ -981,6 +981,7 @@ const testCmd = program
   .option('--auth <name>', '載入 ~/.playpilot/auth/<name>.json 作為登入態')
   .option('--base-url <url>', '設定測試的 baseURL（亦可透過 BASE_URL 環境變數）')
   .option('--headed', '以有視窗模式執行測試', false)
+  .option('--no-cursor', 'headed 模式不顯示假游標與點擊波紋')
   .option('--viewport <WxH>', '設定裝置尺寸（例如 390x844）')
   .option('--mobile', '以完整手機裝置模擬執行（390x844、isMobile、hasTouch、直向）', false)
   .option('--locale <tag>', '指定瀏覽器語系（例如 zh-TW、en-US；未指定時讀取 PLAYPILOT_LOCALE）')
@@ -996,6 +997,7 @@ const testCmd = program
         auth?: string;
         baseUrl?: string;
         headed: boolean;
+        cursor: boolean;
         viewport?: string;
         mobile: boolean;
         locale?: string;
@@ -1013,6 +1015,7 @@ const testCmd = program
         const runOpts: Parameters<typeof runPlaywrightTests>[0] = {
           targets,
           headed: opts.headed,
+          cursor: opts.headed && opts.cursor,
           mobile: opts.mobile,
           trace: opts.trace,
           json: opts.json,

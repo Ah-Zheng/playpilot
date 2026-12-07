@@ -56,6 +56,9 @@ test('商品頁點擊結帳驗證埋點與跳轉', async ({ page, pilot }) => {
 | `pilot.console(level?)` | 回傳 `ConsoleEntry[]`：`{ timestamp, level, text, location? }` |
 | `pilot.network({ failedOnly? })` | 回傳 `NetworkEntry[]`：`{ timestamp, method, url, status?, statusText?, resourceType, failed, failureText? }` |
 | `pilot.clear(targets?)` | 清空指定（`events`/`ga4`/`intercepted`/`console`/`network`）或全部紀錄 |
+| `await pilot.highlight(target, { kind?, animate? })` | 移動假游標至元素並記錄座標（支援 Playwright `Locator` 或 CSS selector） |
+| `await pilot.screenshot(path, { mark?, fullPage?, includeCursor? })` | 截圖並支援即時紅圈標記（`mark` 可傳 `Locator` / selector / `true`）與選擇是否拍進假游標（預設隱藏） |
+| `await pilot.click(target, { cursor?, screenshotBefore?, screenshotAfter?, mark?, includeCursor? })` | 整合假游標動畫與點擊前／後截圖的點擊 helper（原生支援 `Locator`，`screenshotBefore` 預設標記紅圈） |
 
 > 注意：`pilot.events()` 每筆外層為 `QueueEventEntry`，推送內容位於 `entry.payload`（例如 `expect(pilot.events('click_cta')[0]?.payload).toMatchObject({ event: 'click_cta' })`）。
 
@@ -70,7 +73,8 @@ pp test ~/test-vault/project-a/ --auth work --base-url https://staging.example.c
 pp test <targets...> \
   --auth <profile>        # 載入 ~/.playpilot/auth/<profile>.json
   --base-url <url>        # 設定 baseURL（亦可由 BASE_URL 環境變數提供）
-  --headed                # 顯示瀏覽器視窗
+  --headed                # 顯示瀏覽器視窗（預設啟用假游標與點擊波紋；加 --no-cursor 可關閉）
+  --no-cursor             # headed 模式不顯示假游標與點擊波紋
   --viewport 390x844      # 指定裝置尺寸
   --mobile                # 完整手機裝置模擬（390x844、isMobile、hasTouch、直向）
   --locale zh-TW          # 指定瀏覽器語系（亦可由 PLAYPILOT_LOCALE 環境變數提供）

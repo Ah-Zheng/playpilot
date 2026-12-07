@@ -1,5 +1,14 @@
-export { expect, test, type PilotClearTarget, type PilotFixture } from './fixture.js';
+export {
+  expect,
+  test,
+  type PilotClearTarget,
+  type PilotClickOptions,
+  type PilotFixture,
+  type PilotScreenshotOptions,
+  type PilotScreenshotResult,
+} from './fixture.js';
 export type {
+  ActionPoint,
   ConsoleEntry,
   ConsoleFilterLevel,
   Ga4EventEntry,
@@ -7,6 +16,7 @@ export type {
   InterceptedKind,
   InterceptedNavEntry,
   NetworkEntry,
+  PointerKind,
   PopupInterceptMode,
   QueueEventEntry,
 } from '@playpilot/shared';

@@ -284,4 +284,67 @@ test('驗證手機模擬、語系與延遲 GA4 等待', async ({ page, pilot }) 
     expect(report.ok).toBe(true);
     expect(report.passed).toBe(1);
   }, 30_000);
+
+  it('supports pilot.highlight, pilot.screenshot with mark/includeCursor, and pilot.click before/after screenshots', async () => {
+    baseUrl = await startFixtureServer();
+    const shotDir = await fs.mkdtemp(path.join(os.tmpdir(), 'playpilot-test-shots-'));
+    const specPath = path.join(vaultDir, 'cursor-and-shots.spec.ts');
+    try {
+      await fs.writeFile(
+        specPath,
+        `import fs from 'node:fs/promises';
+import path from 'node:path';
+import { test, expect } from '@playpilot/test';
+
+test('驗證假游標、即時標記截圖與點擊前後截圖', async ({ page, pilot }) => {
+  await page.goto('/checkout');
+  await pilot.intercept({ navigation: 'all', popup: 'block' });
+
+  const buyBtn = page.getByRole('button', { name: '下單' });
+  const shotDir = ${JSON.stringify(shotDir)};
+
+  // 1. highlight 帶 animate: true 應注入假游標 DOM
+  const pt = await pilot.highlight(buyBtn, { animate: true });
+  expect(pt).not.toBeNull();
+  const hasCursorDom = await page.evaluate(() => Boolean(document.querySelector('playpilot-cursor')));
+  expect(hasCursorDom).toBe(true);
+
+  // 2. pilot.screenshot 支援即時 mark: locator 與 includeCursor
+  const markedPath = path.join(shotDir, 'marked.png');
+  const markedRes = await pilot.screenshot(markedPath, { mark: buyBtn, includeCursor: true });
+  expect(markedRes.marked).toBe(true);
+  expect((await fs.stat(markedRes.path)).size).toBeGreaterThan(0);
+
+  // 3. pilot.click 整合點擊前（含紅圈標記）與點擊後截圖
+  const beforePath = path.join(shotDir, 'before.png');
+  const afterPath = path.join(shotDir, 'after.png');
+  const clickShots = await pilot.click(buyBtn, {
+    cursor: true,
+    screenshotBefore: beforePath,
+    screenshotAfter: afterPath,
+  });
+  expect(clickShots.before?.marked).toBe(true);
+  expect((await fs.stat(beforePath)).size).toBeGreaterThan(0);
+  expect((await fs.stat(afterPath)).size).toBeGreaterThan(0);
+
+  // 4. pilot.screenshot 應套用安全護欄，阻擋非圖片副檔名
+  await expect(
+    pilot.screenshot(path.join(shotDir, 'bad.txt')),
+  ).rejects.toThrow(/副檔名/);
+});
+`,
+        'utf8',
+      );
+
+      const res = await runCli(['test', specPath, '--base-url', baseUrl, '--json'], {
+        PLAYPILOT_HOME: stateDir,
+      });
+      expect(res.code, `stderr: ${res.stderr}\nstdout: ${res.stdout}`).toBe(0);
+      const report = JSON.parse(res.stdout.trim()) as { ok: boolean; passed: number };
+      expect(report.ok).toBe(true);
+      expect(report.passed).toBe(1);
+    } finally {
+      await fs.rm(shotDir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

@@ -29,6 +29,8 @@ export interface RunPlaywrightTestsOptions {
   auth?: string;
   baseUrl?: string;
   headed?: boolean;
+  /** 是否在 headed 模式啟用假游標與點擊波紋（預設與 headed 相同） */
+  cursor?: boolean;
   viewport?: ViewportData;
   mobile?: boolean;
   locale?: string;
@@ -185,6 +187,7 @@ export async function runPlaywrightTests(options: RunPlaywrightTestsOptions): Pr
     PLAYPILOT_TEST_DIR: testDir,
     PLAYPILOT_TEST_OUTPUT_DIR: outputDir,
     PLAYPILOT_TEST_HEADED: options.headed ? '1' : '0',
+    PLAYPILOT_TEST_CURSOR: (options.cursor ?? options.headed) ? '1' : '0',
     PLAYPILOT_TEST_TRACE: options.trace ? '1' : '0',
     PLAYPILOT_TEST_JSON: options.json ? '1' : '0',
     PLAYPILOT_TEST_BLOCK_SW: hasActiveOriginPolicy(securityPolicy) ? '1' : '0',

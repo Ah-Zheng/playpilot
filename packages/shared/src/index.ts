@@ -1,5 +1,6 @@
 export * from './browserResolve.js';
 export * from './collector.js';
+export * from './cursor.js';
 export * from './navGuard.js';
 export * from './paths.js';
 export * from './perf.js';
