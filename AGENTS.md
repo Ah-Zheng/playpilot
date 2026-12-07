@@ -13,7 +13,7 @@ PlayPilot 是以 Playwright 為核心的輕量本機 CLI（`playpilot` / `pp`）
 
 ## 開發約定
 
-- **型別與錯誤處理**：Client ↔ Daemon 訊息統一於 `packages/cli/src/protocol.ts` 定義明確型別，共用核心（collector、browserResolve、queueHook、navGuard）置於 `packages/shared`；指令失敗時以非 0 exit code 結束，並輸出可行動的錯誤訊息至 `stderr`。
+- **型別與錯誤處理**：Client ↔ Daemon 訊息統一於 `packages/cli/src/protocol.ts` 定義明確型別，共用核心（collector、cursor、browserResolve、queueHook、navGuard）置於 `packages/shared`；指令失敗時以非 0 exit code 結束，並輸出可行動的錯誤訊息至 `stderr`。
 - **測試**：核心邏輯（shared、protocol、collector、snapshot、client/daemon 通訊、test-runner）須有對應的 Vitest 測試。
 - **語系與版控**：文件與註解使用繁體中文（程式碼識別字、CLI、技術名詞維持英文）；使用 Conventional Commits。
 

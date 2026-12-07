@@ -142,6 +142,7 @@ pnpm package:macos
 playpilot start                  # 啟動背景瀏覽器（headless）
 playpilot start --headed         # 有視窗模式（適合手動登入或除錯），會顯示假游標與點擊波紋
 playpilot start --headed --no-cursor  # 有視窗但不顯示假游標
+playpilot start --mobile --locale zh-TW  # 完整手機裝置模擬（isMobile/hasTouch/直向）與語系（亦可用 PLAYPILOT_LOCALE）
 playpilot start --auth work      # 啟動時載入已儲存的登入態
 playpilot open https://example.com
 playpilot status
@@ -163,8 +164,9 @@ playpilot checkbox @e4           # 勾選核取方塊（加 --uncheck 取消勾�
 playpilot hover @e5              # 滑鼠懸停於元素
 playpilot upload @e6 ./demo.png  # 上傳一或多個檔案
 playpilot click @e7              # 點擊元素（也支援一般 CSS selector）
+playpilot click @e7 --screenshot-before ./before.png --mark  # 點擊前截圖並標記目標（避免點擊後版面位移讓紅圈過時）
 playpilot press Enter            # 送出按鍵
-playpilot viewport --mobile      # 切換視窗尺寸（--mobile / --tablet / --desktop / 390x844）
+playpilot viewport --mobile      # 切換完整手機模擬（390x844、touch、直向；亦支援 --tablet / --desktop / 390x844）
 playpilot wait 500               # 等待毫秒數
 playpilot wait @e4               # 等待元素可見
 playpilot wait --text "完成"      # 等待文字出現
@@ -174,15 +176,19 @@ playpilot eval "document.title"  # 執行 JavaScript 並回傳結果
 ### 觀測與檢測
 ```bash
 playpilot check                  # 一鍵健康檢查（Console + Network 錯誤）
-playpilot screenshot             # 截圖並輸出檔案路徑
+playpilot check --first-party --ignore sentry.io --ignore "/429/"  # 排除第三方或指定 pattern 雜訊
+playpilot screenshot             # 截圖並輸出檔案路徑（可用 PLAYPILOT_SCREENSHOT_DIR 覆寫預設目錄）
 playpilot screenshot ./out.png --full
 playpilot screenshot --mark      # 以紅圈標記最後一次互動位置（換頁後不標記）
+playpilot screenshot --mark-target @e7  # 即時量測指定元素並以紅圈標記
 playpilot console --level error  # 查看 Console 錯誤與 JS 例外
 playpilot network --failed       # 查看失敗或 HTTP >= 400 的網路請求
 # console / network / check 預設合併重複項、截短訊息與 URL、只列最近 20 組；--limit 0 取消上限，--full 看完整內容
 playpilot events watch <name>    # 監聽指定 window.<name> 全域事件陣列（跳轉亦保留）
 playpilot events --event <ev>    # 查詢已收集的全域事件（支援 --queue / --clear）
-playpilot ga4 --event <ev>       # 查看並解析 GA4 /g/collect 請求事件
+playpilot ga4 --event <ev>       # 查看並解析 GA4 /g/collect 請求事件（--json 預設省 url，加 --full 保留）
+playpilot ga4 --event <ev> --wait-for 1 --timeout 10000  # 等待批次延遲送出的 GA4 事件達標
+playpilot clear [events|ga4|console|network|intercepted] # 只清空已收集紀錄不輸出（省略清空全部）
 playpilot intercept set --navigation all --popup block  # 攔截跳轉與新分頁
 playpilot intercept list         # 查看被攔截的目標 URL 清單
 playpilot intercept off          # 關閉所有攔截
@@ -191,10 +197,10 @@ playpilot intercept off          # 關閉所有攔截
 ### 獨立測試執行器（Playwright Test + `{ pilot }` Fixture）
 ```bash
 playpilot test ~/test-vault/checkout.spec.ts --base-url http://localhost:3000
-playpilot test ~/test-vault/project-a/ --auth work --headed --json
+playpilot test ~/test-vault/project-a/ --auth work --mobile --locale zh-TW --headed --json
 playpilot test init ~/test-vault  # 產生極簡 tsconfig.json 提供型別補全（零 node_modules）
 ```
-外部測試知識庫無需安裝 `package.json` 或 `node_modules`，測試檔直接 `import { test, expect } from '@playpilot/test'` 即可使用原生 Playwright Test 斷言與 `{ pilot }` fixture（`watch`、`events`、`ga4`、`intercept`、`interceptedUrls`、`errors`、`clear`）。失敗時自動留存截圖於 `~/.playpilot/test-results/`。
+外部測試知識庫無需安裝 `package.json` 或 `node_modules`，測試檔直接 `import { test, expect } from '@playpilot/test'` 即可使用原生 Playwright Test 斷言與 `{ pilot }` fixture（`watch`、`events`、`ga4`、`waitForGa4`、`intercept`、`interceptedUrls`、`errors`、`clear`、`highlight`、`screenshot`、`click`）。`--headed` 模式預設啟用假游標（`--no-cursor` 可關閉），失敗時自動留存截圖於 `~/.playpilot/test-results/`。
 
 ### 登入態管理（`storageState`）
 ```bash
