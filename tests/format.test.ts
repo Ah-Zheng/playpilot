@@ -5,6 +5,7 @@ import {
   formatConsoleLines,
   formatGa4JsonEntries,
   formatNetworkLines,
+  formatNetworkTimelineLines,
   parseLimit,
   shortenUrl,
   takeLast,
@@ -122,6 +123,49 @@ describe('formatNetworkLines', () => {
       '[500] GET https://example.test/api/a?x=1',
       '[500] GET https://example.test/api/a?x=1',
     ]);
+  });
+});
+
+describe('formatNetworkTimelineLines', () => {
+  it('依 action 分段、不合併重複請求並顯示耗時', () => {
+    const entries: NetworkEntry[] = [
+      {
+        ...netEntry('https://api.example.test/cart?v=1', 200),
+        durationMs: 82,
+        action: 'open https://shop.example.test/cart',
+      },
+      {
+        ...netEntry('https://api.example.test/coupon', 200),
+        method: 'POST',
+        durationMs: 140,
+        action: '套用優惠券',
+      },
+      {
+        ...netEntry('https://api.example.test/cart?v=2', 200),
+        durationMs: 65,
+        action: '套用優惠券',
+      },
+      {
+        ...netEntry('https://api.example.test/ping', 200),
+      },
+    ];
+
+    const lines = formatNetworkTimelineLines(entries, { limit: 0, full: false });
+    expect(lines).toEqual([
+      '# open https://shop.example.test/cart',
+      '  [200] GET https://api.example.test/cart?… (82ms)',
+      '',
+      '# 套用優惠券',
+      '  [200] POST https://api.example.test/coupon (140ms)',
+      '  [200] GET https://api.example.test/cart?… (65ms)',
+      '',
+      '# (未標記)',
+      '  [200] GET https://api.example.test/ping',
+    ]);
+
+    const fullLimited = formatNetworkTimelineLines(entries, { limit: 2, full: true });
+    expect(fullLimited[0]).toMatch(/2 筆/);
+    expect(fullLimited).toContain('  [200] GET https://api.example.test/cart?v=2 (65ms)');
   });
 });
 

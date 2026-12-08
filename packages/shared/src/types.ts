@@ -12,6 +12,10 @@ export interface ConsoleEntry {
 
 export interface NetworkEntry {
   timestamp: string;
+  /** 請求發起時間（ISO 8601） */
+  startedAt?: string;
+  /** 從發起到回應／失敗的耗時（毫秒） */
+  durationMs?: number;
   method: string;
   url: string;
   status?: number;
@@ -19,6 +23,27 @@ export interface NetworkEntry {
   resourceType: string;
   failed: boolean;
   failureText?: string;
+  /** 發起請求當下的頁面 URL */
+  pageUrl?: string;
+  /** 觸發該請求的操作步驟或手動標記 */
+  action?: string;
+}
+
+export interface NetworkFilterOptions {
+  /** 只保留失敗或 HTTP >= 400 的請求 */
+  failedOnly?: boolean;
+  /** 只保留 fetch / xhr 請求，並排除 CORS OPTIONS preflight */
+  apiOnly?: boolean;
+  /** 只保留與指定來源同站的請求 */
+  firstParty?: boolean;
+  /** firstParty 比對基準的頁面 origin（未提供時退回使用 entry.pageUrl 的 origin） */
+  pageOrigin?: string;
+  /** 排除符合子字串或 /regex/ 的請求（比對 url 與 failureText） */
+  ignore?: string[];
+  /** 依請求發起時間（startedAt）升冪排序，供時間軸／流程圖使用 */
+  timeline?: boolean;
+  /** 讀取後清空網路請求紀錄 */
+  clear?: boolean;
 }
 
 export interface ViewportData {

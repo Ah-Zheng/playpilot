@@ -110,6 +110,10 @@ export interface ClearData {
   cleared: ClearTarget[];
 }
 
+export interface MarkData {
+  label: string | null;
+}
+
 export interface AuthSaveData {
   name: string;
   path: string;
@@ -135,7 +139,15 @@ export type DaemonRequestPayload =
   | { action: 'open'; url: string; waitUntil?: WaitUntilState }
   | { action: 'screenshot'; path?: string; fullPage?: boolean; mark?: boolean; markTarget?: string }
   | { action: 'console'; level?: ConsoleFilterLevel; clear?: boolean }
-  | { action: 'network'; failedOnly?: boolean; clear?: boolean }
+  | {
+      action: 'network';
+      failedOnly?: boolean;
+      apiOnly?: boolean;
+      firstParty?: boolean;
+      ignore?: string[];
+      timeline?: boolean;
+      clear?: boolean;
+    }
   | { action: 'check'; ignore?: string[]; firstParty?: boolean }
   | ({ action: 'snapshot' } & SnapshotOptions)
   | { action: 'click'; target: string; screenshotBefore?: string; mark?: boolean }
@@ -158,7 +170,8 @@ export type DaemonRequestPayload =
   | { action: 'intercept-set'; navigation?: string; popup?: PopupInterceptMode }
   | { action: 'intercept-status' }
   | { action: 'intercept-list'; kind?: InterceptedKind; clear?: boolean }
-  | { action: 'clear'; targets?: ClearTarget[] };
+  | { action: 'clear'; targets?: ClearTarget[] }
+  | { action: 'mark'; label?: string };
 
 export type DaemonRequest = DaemonRequestPayload & { id: string };
 

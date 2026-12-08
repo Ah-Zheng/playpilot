@@ -122,6 +122,34 @@ export function formatNetworkLines(entries: NetworkEntry[], options: LogFormatOp
   return withOmittedNote(lines, omitted);
 }
 
+/**
+ * 以時間軸模式格式化網路請求：不合併重複項，依所屬 action 分段列出並顯示耗時，
+ * 適合檢視 API 呼叫順序或交給 AI 繪製流程圖。
+ */
+export function formatNetworkTimelineLines(entries: NetworkEntry[], options: LogFormatOptions): string[] {
+  const shown = takeLast(entries, options.limit);
+  const omitted = entries.length - shown.length;
+  const lines: string[] = [];
+  if (omitted > 0) {
+    lines.push(`…較早的 ${omitted} 筆紀錄未列出（可用 --limit 0 取得全部）`);
+  }
+  const url = (e: NetworkEntry): string => (options.full ? e.url : shortenUrl(e.url, LOG_URL_MAX));
+  let currentGroup: string | null = null;
+  for (const entry of shown) {
+    const group = entry.action ?? '(未標記)';
+    if (group !== currentGroup) {
+      if (currentGroup !== null) {
+        lines.push('');
+      }
+      lines.push(`# ${group}`);
+      currentGroup = group;
+    }
+    const duration = entry.durationMs !== undefined ? ` (${entry.durationMs}ms)` : '';
+    lines.push(`  [${networkStatus(entry)}] ${entry.method} ${url(entry)}${duration}`);
+  }
+  return lines;
+}
+
 function withOmittedNote(lines: string[], omitted: number): string[] {
   if (omitted <= 0) return lines;
   return [`…較早的 ${omitted} 組紀錄未列出（可用 --limit 0 取得全部）`, ...lines];

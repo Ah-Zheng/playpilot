@@ -21,6 +21,8 @@ import {
   type Ga4EventEntry,
   type InterceptConfig,
   type InterceptedNavEntry,
+  type MarkData,
+  type NetworkEntry,
   type OpenData,
   type QueueEventEntry,
   type ScreenshotData,
@@ -856,5 +858,87 @@ describe('PlayPilot daemon integration', () => {
         timeoutMs: 250,
       }),
     ).rejects.toThrow(/等待 GA4 事件 \(never_happens\)逾時/);
+  }, 30_000);
+
+  it('tracks API network timeline with auto actions and manual marks', async () => {
+    testServer = http.createServer((req, res) => {
+      if (req.url === '/api/init') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (req.url === '/api/coupon') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ discount: 100 }));
+        return;
+      }
+      if (req.url === '/api/order') {
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: 'ord-1' }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html>
+        <html>
+          <head><title>API Timeline</title></head>
+          <body>
+            <button id="apply">Apply Coupon</button>
+            <button id="submit">Submit Order</button>
+            <div id="state">idle</div>
+            <script>
+              fetch('/api/init');
+              document.getElementById('apply').addEventListener('click', async () => {
+                await fetch('/api/coupon', { method: 'POST' });
+                document.getElementById('state').textContent = 'coupon-applied';
+              });
+              document.getElementById('submit').addEventListener('click', async () => {
+                await fetch('/api/order', { method: 'POST' });
+                document.getElementById('state').textContent = 'order-created';
+              });
+            </script>
+          </body>
+        </html>`);
+    });
+
+    const port = await new Promise<number>((resolve) => {
+      testServer!.listen(0, '127.0.0.1', () => {
+        const addr = testServer!.address();
+        resolve(typeof addr === 'object' && addr ? addr.port : 0);
+      });
+    });
+
+    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    const pageUrl = `http://127.0.0.1:${port}/cart`;
+    await sendCommand<OpenData>({ action: 'open', url: pageUrl, waitUntil: 'networkidle' });
+
+    const marked = await sendCommand<MarkData>({ action: 'mark', label: '套用優惠券' });
+    expect(marked.label).toBe('套用優惠券');
+    await sendCommand({ action: 'click', target: '#apply' });
+    await sendCommand({ action: 'wait', text: 'coupon-applied' });
+
+    const clearedMark = await sendCommand<MarkData>({ action: 'mark' });
+    expect(clearedMark.label).toBe('click #apply');
+    await sendCommand({ action: 'click', target: '#submit' });
+    await sendCommand({ action: 'wait', text: 'order-created' });
+
+    const timeline = await sendCommand<NetworkEntry[]>({
+      action: 'network',
+      apiOnly: true,
+      firstParty: true,
+      timeline: true,
+    });
+    expect(timeline.map((e) => new URL(e.url).pathname)).toEqual([
+      '/api/init',
+      '/api/coupon',
+      '/api/order',
+    ]);
+    expect(timeline[0]?.action).toBe(`open ${pageUrl}`);
+    expect(timeline[1]?.action).toBe('套用優惠券');
+    expect(timeline[2]?.action).toBe('click #submit');
+    for (const entry of timeline) {
+      expect(entry.startedAt).toBeTruthy();
+      expect(typeof entry.durationMs).toBe('number');
+      expect(entry.pageUrl).toBe(pageUrl);
+    }
   }, 30_000);
 });

@@ -1,4 +1,5 @@
 import type { ConsoleMessage, Page, Request, Response } from 'playwright';
+import { matchesUrlPattern } from './paths.js';
 import type {
   ConsoleEntry,
   ConsoleFilterLevel,
@@ -6,10 +7,46 @@ import type {
   InterceptedKind,
   InterceptedNavEntry,
   NetworkEntry,
+  NetworkFilterOptions,
   QueueEventEntry,
 } from './types.js';
 
 const MAX_ENTRIES = 500;
+
+/** 判斷是否為 API 請求（fetch / xhr 且非 CORS OPTIONS preflight） */
+export function isApiNetworkEntry(entry: Pick<NetworkEntry, 'resourceType' | 'method'>): boolean {
+  return (
+    (entry.resourceType === 'fetch' || entry.resourceType === 'xhr') &&
+    entry.method.toUpperCase() !== 'OPTIONS'
+  );
+}
+
+/** 驗證並正規化 --ignore pattern 清單，無效正則表達式時拋出錯誤 */
+export function normalizeIgnorePatterns(patterns?: string[]): string[] {
+  const normalized = (patterns ?? []).map((p) => p.trim()).filter((p) => p.length > 0);
+  for (const pattern of normalized) {
+    if (pattern.length >= 2 && pattern.startsWith('/') && pattern.endsWith('/')) {
+      try {
+        new RegExp(pattern.slice(1, -1));
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(`無效的 --ignore 正則表達式 "${pattern}": ${msg}`);
+      }
+    }
+  }
+  return normalized;
+}
+
+/** 取得 URL 的 origin（無法解析或為 'null' 時回傳 null） */
+export function extractUrlOrigin(urlStr: string | undefined): string | null {
+  if (!urlStr) return null;
+  try {
+    const parsed = new URL(urlStr);
+    return parsed.origin && parsed.origin !== 'null' ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+}
 
 export function extractQueueEventName(payload: unknown): string | undefined {
   if (Array.isArray(payload)) {
@@ -116,13 +153,45 @@ function mapConsoleLevel(type: string): ConsoleEntry['level'] {
   }
 }
 
+interface SequencedNetworkEntry {
+  seq: number;
+  entry: NetworkEntry;
+}
+
+interface RequestMeta {
+  startedAtMs: number;
+  startedAtIso: string;
+  pageUrl?: string;
+  action?: string;
+}
+
 export class EventCollector {
   private consoleEntries: ConsoleEntry[] = [];
-  private networkEntries: NetworkEntry[] = [];
+  /** API 請求（fetch / xhr，不含 OPTIONS）與其他靜態資源分開計算上限，避免大量資源洗掉 API 紀錄 */
+  private apiNetworkEntries: SequencedNetworkEntry[] = [];
+  private otherNetworkEntries: SequencedNetworkEntry[] = [];
+  private networkSeq = 0;
   private queueEvents: QueueEventEntry[] = [];
   private ga4Events: Ga4EventEntry[] = [];
   private interceptedNavs: InterceptedNavEntry[] = [];
+  private currentAction: string | undefined;
+  private manualMark: string | undefined;
   private readonly ignoredFailedRequests = new WeakSet<Request>();
+  private readonly requestMeta = new WeakMap<Request, RequestMeta>();
+
+  setAction(label: string | undefined): void {
+    const trimmed = label?.trim();
+    this.currentAction = trimmed && trimmed.length > 0 ? trimmed : undefined;
+  }
+
+  setMark(label: string | undefined): void {
+    const trimmed = label?.trim();
+    this.manualMark = trimmed && trimmed.length > 0 ? trimmed : undefined;
+  }
+
+  getAction(): string | undefined {
+    return this.manualMark ?? this.currentAction;
+  }
 
   markIgnoredFailedRequest(req: Request): void {
     this.ignoredFailedRequests.add(req);
@@ -151,9 +220,24 @@ export class EventCollector {
     });
 
     page.on('request', (req: Request) => {
+      const nowMs = Date.now();
+      const meta: RequestMeta = {
+        startedAtMs: nowMs,
+        startedAtIso: new Date(nowMs).toISOString(),
+      };
+      const currentPageUrl = page.url();
+      if (currentPageUrl && currentPageUrl !== 'about:blank') {
+        meta.pageUrl = currentPageUrl;
+      }
+      const activeAction = this.getAction();
+      if (activeAction !== undefined) {
+        meta.action = activeAction;
+      }
+      this.requestMeta.set(req, meta);
+
       const parsed = parseGa4CollectRequest(req.url(), req.postData());
       if (parsed.length > 0) {
-        const timestamp = new Date().toISOString();
+        const timestamp = meta.startedAtIso;
         for (const item of parsed) {
           this.pushGa4Event({ timestamp, ...item });
         }
@@ -164,14 +248,22 @@ export class EventCollector {
       if (this.ignoredFailedRequests.has(req)) {
         return;
       }
+      const nowMs = Date.now();
+      const meta = this.requestMeta.get(req);
       const failure = req.failure();
       const entry: NetworkEntry = {
-        timestamp: new Date().toISOString(),
+        timestamp: new Date(nowMs).toISOString(),
         method: req.method(),
         url: req.url(),
         resourceType: req.resourceType(),
         failed: true,
       };
+      if (meta) {
+        entry.startedAt = meta.startedAtIso;
+        entry.durationMs = Math.max(0, nowMs - meta.startedAtMs);
+        if (meta.pageUrl !== undefined) entry.pageUrl = meta.pageUrl;
+        if (meta.action !== undefined) entry.action = meta.action;
+      }
       if (failure?.errorText) {
         entry.failureText = failure.errorText;
       }
@@ -179,17 +271,26 @@ export class EventCollector {
     });
 
     page.on('response', (res: Response) => {
+      const nowMs = Date.now();
       const status = res.status();
       const req = res.request();
-      this.pushNetwork({
-        timestamp: new Date().toISOString(),
+      const meta = this.requestMeta.get(req);
+      const entry: NetworkEntry = {
+        timestamp: new Date(nowMs).toISOString(),
         method: req.method(),
         url: res.url(),
         status,
         statusText: res.statusText(),
         resourceType: req.resourceType(),
         failed: status >= 400,
-      });
+      };
+      if (meta) {
+        entry.startedAt = meta.startedAtIso;
+        entry.durationMs = Math.max(0, nowMs - meta.startedAtMs);
+        if (meta.pageUrl !== undefined) entry.pageUrl = meta.pageUrl;
+        if (meta.action !== undefined) entry.action = meta.action;
+      }
+      this.pushNetwork(entry);
     });
   }
 
@@ -201,9 +302,10 @@ export class EventCollector {
   }
 
   pushNetwork(entry: NetworkEntry): void {
-    this.networkEntries.push(entry);
-    if (this.networkEntries.length > MAX_ENTRIES) {
-      this.networkEntries.shift();
+    const bucket = isApiNetworkEntry(entry) ? this.apiNetworkEntries : this.otherNetworkEntries;
+    bucket.push({ seq: this.networkSeq++, entry });
+    if (bucket.length > MAX_ENTRIES) {
+      bucket.shift();
     }
   }
 
@@ -243,14 +345,62 @@ export class EventCollector {
     return filtered;
   }
 
-  getNetwork(failedOnly = false, clear = false): NetworkEntry[] {
-    const filtered = failedOnly
-      ? this.networkEntries.filter((entry) => entry.failed)
-      : [...this.networkEntries];
-    if (clear) {
-      this.networkEntries = [];
+  getNetwork(failedOnly?: boolean, clear?: boolean): NetworkEntry[];
+  getNetwork(options?: NetworkFilterOptions): NetworkEntry[];
+  getNetwork(
+    failedOnlyOrOptions: boolean | NetworkFilterOptions = false,
+    clearArg = false,
+  ): NetworkEntry[] {
+    const options: NetworkFilterOptions =
+      typeof failedOnlyOrOptions === 'boolean'
+        ? { failedOnly: failedOnlyOrOptions, clear: clearArg }
+        : failedOnlyOrOptions;
+
+    const ignorePatterns = normalizeIgnorePatterns(options.ignore);
+    const defaultOrigin = options.firstParty ? extractUrlOrigin(options.pageOrigin) : null;
+
+    const source: SequencedNetworkEntry[] = options.apiOnly
+      ? [...this.apiNetworkEntries]
+      : [...this.apiNetworkEntries, ...this.otherNetworkEntries].sort((a, b) => a.seq - b.seq);
+
+    const filtered = source.filter(({ entry }) => {
+      if (options.failedOnly && !entry.failed) return false;
+      if (options.apiOnly && !isApiNetworkEntry(entry)) return false;
+      if (options.firstParty) {
+        const refOrigin = defaultOrigin ?? extractUrlOrigin(entry.pageUrl);
+        if (refOrigin !== null) {
+          const entryOrigin = extractUrlOrigin(entry.url);
+          if (entryOrigin !== null && entryOrigin !== refOrigin) {
+            return false;
+          }
+        }
+      }
+      if (ignorePatterns.length > 0) {
+        const candidates = [entry.url, entry.failureText];
+        if (
+          candidates.some(
+            (text) => text !== undefined && ignorePatterns.some((pattern) => matchesUrlPattern(text, pattern)),
+          )
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    if (options.timeline) {
+      filtered.sort((a, b) => {
+        const ta = a.entry.startedAt ?? a.entry.timestamp;
+        const tb = b.entry.startedAt ?? b.entry.timestamp;
+        if (ta !== tb) return ta < tb ? -1 : 1;
+        return a.seq - b.seq;
+      });
     }
-    return filtered;
+
+    if (options.clear) {
+      this.clearNetwork();
+    }
+    return filtered.map((item) => item.entry);
   }
 
   getQueueEvents(options?: { queue?: string; eventName?: string; clear?: boolean }): QueueEventEntry[] {
@@ -297,7 +447,13 @@ export class EventCollector {
         consoleWarnings += 1;
       }
     }
-    const networkErrors = this.networkEntries.filter((entry) => entry.failed).length;
+    let networkErrors = 0;
+    for (const item of this.apiNetworkEntries) {
+      if (item.entry.failed) networkErrors += 1;
+    }
+    for (const item of this.otherNetworkEntries) {
+      if (item.entry.failed) networkErrors += 1;
+    }
     return { consoleErrors, consoleWarnings, networkErrors };
   }
 
@@ -306,7 +462,8 @@ export class EventCollector {
   }
 
   clearNetwork(): void {
-    this.networkEntries = [];
+    this.apiNetworkEntries = [];
+    this.otherNetworkEntries = [];
   }
 
   clearQueueEvents(): void {
@@ -323,9 +480,12 @@ export class EventCollector {
 
   clearAll(): void {
     this.consoleEntries = [];
-    this.networkEntries = [];
+    this.apiNetworkEntries = [];
+    this.otherNetworkEntries = [];
     this.queueEvents = [];
     this.ga4Events = [];
     this.interceptedNavs = [];
+    this.currentAction = undefined;
+    this.manualMark = undefined;
   }
 }

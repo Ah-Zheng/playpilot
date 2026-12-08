@@ -22,6 +22,7 @@ import {
   type InterceptedKind,
   type InterceptedNavEntry,
   type NetworkEntry,
+  type NetworkFilterOptions,
   type PointerKind,
   type PopupInterceptMode,
   type QueueEventEntry,
@@ -85,8 +86,10 @@ export interface PilotFixture {
   errors(): { console: ConsoleEntry[]; network: NetworkEntry[] };
   /** 取得 console 紀錄 */
   console(level?: ConsoleFilterLevel): ConsoleEntry[];
-  /** 取得 network 紀錄 */
-  network(options?: { failedOnly?: boolean }): NetworkEntry[];
+  /** 取得 network 紀錄（支援 apiOnly、firstParty、ignore、timeline 等過濾與排序） */
+  network(options?: Omit<NetworkFilterOptions, 'clear'>): NetworkEntry[];
+  /** 設定或清除目前的操作步驟標記（用於為後續 API 請求分段；不傳參數表示清除） */
+  mark(label?: string): void;
   /** 清空指定或全部已收集紀錄（未傳參數表示清空全部） */
   clear(targets?: PilotClearTarget[]): void;
   /** 將假游標移動至指定元素並記錄互動座標（支援 Playwright Locator 或 CSS selector） */
@@ -282,7 +285,15 @@ export const test = base.extend<
       },
 
       network(options) {
-        return collector.getNetwork(options?.failedOnly ?? false, false);
+        const query: NetworkFilterOptions = { ...options, clear: false };
+        if (query.firstParty && !query.pageOrigin) {
+          query.pageOrigin = page.url();
+        }
+        return collector.getNetwork(query);
+      },
+
+      mark(label) {
+        collector.setMark(label);
       },
 
       clear(targets) {
@@ -350,6 +361,8 @@ export const test = base.extend<
       },
 
       async click(target, options) {
+        const targetDesc = typeof target === 'string' ? target : target.toString();
+        collector.setAction(`click ${targetDesc}`);
         const locator = toLocator(target);
         const animate = options?.cursor ?? defaultCursorEnabled;
         const point = await trackPointer(page, locator, 'click', animate);
@@ -390,6 +403,7 @@ export type {
   InterceptedKind,
   InterceptedNavEntry,
   NetworkEntry,
+  NetworkFilterOptions,
   PopupInterceptMode,
   QueueEventEntry,
 } from '@playpilot/shared';

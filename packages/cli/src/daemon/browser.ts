@@ -52,7 +52,9 @@ import {
   type InterceptConfig,
   type InterceptedKind,
   type InterceptedNavEntry,
+  type MarkData,
   type NetworkEntry,
+  type NetworkFilterOptions,
   type OpenData,
   type PopupInterceptMode,
   type QueueEventEntry,
@@ -225,6 +227,7 @@ export class BrowserSession {
     assertNavigationUrlAllowed(url, this.securityPolicy);
     const page = this.ensurePage();
     this.lastActionPoint = null;
+    this.collector.setAction(`open ${url}`);
     const before = this.collector.getCounts();
     this.allowExplicitNavigation = true;
     let response;
@@ -252,6 +255,7 @@ export class BrowserSession {
     target: string,
     options?: { screenshotBefore?: string; mark?: boolean },
   ): Promise<ActionResultData> {
+    this.collector.setAction(`click ${target}`);
     let screenshotBefore: ScreenshotData | undefined;
     const result = await this.withActionSummary(async (page) => {
       const locator = await resolveLocator(page, target);
@@ -275,20 +279,24 @@ export class BrowserSession {
   }
 
   async fill(target: string, value: string): Promise<ActionResultData> {
+    this.collector.setAction(`fill ${target}`);
     return this.withPointerAction(target, 'click', (locator) => locator.fill(value, { timeout: 15_000 }));
   }
 
   async select(target: string, value: string, byLabel = false): Promise<ActionResultData> {
+    this.collector.setAction(`select ${target}`);
     return this.withPointerAction(target, 'click', async (locator) => {
       await locator.selectOption(byLabel ? { label: value } : value, { timeout: 15_000 });
     });
   }
 
   async setChecked(target: string, checked: boolean): Promise<ActionResultData> {
+    this.collector.setAction(`${checked ? 'check' : 'uncheck'} ${target}`);
     return this.withPointerAction(target, 'click', (locator) => locator.setChecked(checked, { timeout: 15_000 }));
   }
 
   async hover(target: string): Promise<ActionResultData> {
+    this.collector.setAction(`hover ${target}`);
     return this.withPointerAction(target, 'move', (locator) => locator.hover({ timeout: 15_000 }));
   }
 
@@ -303,6 +311,7 @@ export class BrowserSession {
       await this.ensureFileExists(safePath, `找不到欲上傳的檔案: ${candidate}`);
       resolvedFiles.push(safePath);
     }
+    this.collector.setAction(`upload ${target}`);
     return this.withActionSummary(async (page) => {
       const locator = await resolveLocator(page, target);
       await locator.setInputFiles(resolvedFiles, { timeout: 15_000 });
@@ -339,6 +348,7 @@ export class BrowserSession {
   }
 
   async press(key: string): Promise<ActionResultData> {
+    this.collector.setAction(`press ${key}`);
     return this.withActionSummary(async (page) => {
       await page.keyboard.press(key);
     });
@@ -487,8 +497,17 @@ export class BrowserSession {
     return this.collector.getConsole(level, clear);
   }
 
-  getNetwork(failedOnly = false, clear = false): NetworkEntry[] {
-    return this.collector.getNetwork(failedOnly, clear);
+  getNetwork(options?: NetworkFilterOptions): NetworkEntry[] {
+    const query: NetworkFilterOptions = { ...options };
+    if (query.firstParty && !query.pageOrigin && this.page) {
+      query.pageOrigin = this.page.url();
+    }
+    return this.collector.getNetwork(query);
+  }
+
+  mark(label?: string): MarkData {
+    this.collector.setMark(label);
+    return { label: this.collector.getAction() ?? null };
   }
 
   async watchQueues(names: string[]): Promise<WatchQueueData> {

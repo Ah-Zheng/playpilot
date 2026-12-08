@@ -149,11 +149,26 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
             res: { id: req.id, ok: true, data: session.getConsole(req.level, req.clear) },
             shouldStop: false,
           };
-        case 'network':
+        case 'network': {
+          const networkOpts: {
+            failedOnly?: boolean;
+            apiOnly?: boolean;
+            firstParty?: boolean;
+            ignore?: string[];
+            timeline?: boolean;
+            clear?: boolean;
+          } = {};
+          if (req.failedOnly !== undefined) networkOpts.failedOnly = req.failedOnly;
+          if (req.apiOnly !== undefined) networkOpts.apiOnly = req.apiOnly;
+          if (req.firstParty !== undefined) networkOpts.firstParty = req.firstParty;
+          if (req.ignore !== undefined) networkOpts.ignore = req.ignore;
+          if (req.timeline !== undefined) networkOpts.timeline = req.timeline;
+          if (req.clear !== undefined) networkOpts.clear = req.clear;
           return {
-            res: { id: req.id, ok: true, data: session.getNetwork(req.failedOnly, req.clear) },
+            res: { id: req.id, ok: true, data: session.getNetwork(networkOpts) },
             shouldStop: false,
           };
+        }
         case 'check': {
           const checkOpts: { ignore?: string[]; firstParty?: boolean } = {};
           if (req.ignore !== undefined) checkOpts.ignore = req.ignore;
@@ -297,6 +312,11 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
         case 'clear':
           return {
             res: { id: req.id, ok: true, data: session.clear(req.targets) },
+            shouldStop: false,
+          };
+        case 'mark':
+          return {
+            res: { id: req.id, ok: true, data: session.mark(req.label) },
             shouldStop: false,
           };
         default: {

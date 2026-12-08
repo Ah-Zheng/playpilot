@@ -142,4 +142,124 @@ describe('EventCollector', () => {
     expect(collector.getInterceptedNavs({ clear: true })).toHaveLength(2);
     expect(collector.getInterceptedNavs()).toHaveLength(0);
   });
+
+  it('keeps API requests separate from static resource capacity limit', () => {
+    const collector = new EventCollector();
+    collector.pushNetwork({
+      timestamp: '2026-01-01T00:00:00.100Z',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      durationMs: 100,
+      method: 'POST',
+      url: 'https://shop.test/api/orders',
+      status: 201,
+      resourceType: 'fetch',
+      failed: false,
+      action: 'click @e1',
+    });
+
+    for (let i = 0; i < 600; i += 1) {
+      collector.pushNetwork({
+        timestamp: `2026-01-01T00:01:00.${String(i % 1000).padStart(3, '0')}Z`,
+        method: 'GET',
+        url: `https://shop.test/assets/img-${i}.png`,
+        status: 200,
+        resourceType: 'image',
+        failed: false,
+      });
+    }
+
+    const apiEntries = collector.getNetwork({ apiOnly: true });
+    expect(apiEntries).toHaveLength(1);
+    expect(apiEntries[0]?.url).toBe('https://shop.test/api/orders');
+    expect(collector.getNetwork()).toHaveLength(501);
+  });
+
+  it('filters API network entries by apiOnly, firstParty, ignore and sorts timeline by startedAt', () => {
+    const collector = new EventCollector();
+    // 模擬先發起但較晚完成的請求
+    collector.pushNetwork({
+      timestamp: '2026-01-01T00:00:02.000Z',
+      startedAt: '2026-01-01T00:00:01.000Z',
+      durationMs: 1000,
+      method: 'GET',
+      url: 'https://shop.test/api/second-fast',
+      status: 200,
+      resourceType: 'xhr',
+      failed: false,
+      pageUrl: 'https://shop.test/cart',
+      action: '套用優惠券',
+    });
+    collector.pushNetwork({
+      timestamp: '2026-01-01T00:00:03.000Z',
+      startedAt: '2026-01-01T00:00:00.500Z',
+      durationMs: 2500,
+      method: 'POST',
+      url: 'https://shop.test/api/first-slow',
+      status: 200,
+      resourceType: 'fetch',
+      failed: false,
+      pageUrl: 'https://shop.test/cart',
+      action: 'open https://shop.test/cart',
+    });
+    // CORS preflight OPTIONS 應被 apiOnly 排除
+    collector.pushNetwork({
+      timestamp: '2026-01-01T00:00:00.400Z',
+      method: 'OPTIONS',
+      url: 'https://shop.test/api/first-slow',
+      status: 204,
+      resourceType: 'fetch',
+      failed: false,
+      pageUrl: 'https://shop.test/cart',
+    });
+    // 第三方與被 ignore 的請求
+    collector.pushNetwork({
+      timestamp: '2026-01-01T00:00:01.200Z',
+      startedAt: '2026-01-01T00:00:01.100Z',
+      method: 'POST',
+      url: 'https://sentry.external.test/api/envelope',
+      status: 200,
+      resourceType: 'fetch',
+      failed: false,
+      pageUrl: 'https://shop.test/cart',
+    });
+    collector.pushNetwork({
+      timestamp: '2026-01-01T00:00:01.300Z',
+      startedAt: '2026-01-01T00:00:01.200Z',
+      method: 'GET',
+      url: 'https://shop.test/api/heartbeat',
+      status: 200,
+      resourceType: 'fetch',
+      failed: false,
+      pageUrl: 'https://shop.test/cart',
+    });
+
+    const timeline = collector.getNetwork({
+      apiOnly: true,
+      firstParty: true,
+      pageOrigin: 'https://shop.test',
+      ignore: ['/heartbeat/'],
+      timeline: true,
+    });
+    expect(timeline.map((e) => e.url)).toEqual([
+      'https://shop.test/api/first-slow',
+      'https://shop.test/api/second-fast',
+    ]);
+
+    expect(() => collector.getNetwork({ ignore: ['/[invalid/'] })).toThrow(/--ignore/);
+  });
+
+  it('tracks auto action and manual mark precedence', () => {
+    const collector = new EventCollector();
+    expect(collector.getAction()).toBeUndefined();
+    collector.setAction('click @e1');
+    expect(collector.getAction()).toBe('click @e1');
+    collector.setMark('結帳流程');
+    expect(collector.getAction()).toBe('結帳流程');
+    // 手動標記生效期間，自動動作不覆蓋
+    collector.setAction('click @e2');
+    expect(collector.getAction()).toBe('結帳流程');
+    // 清除手動標記後，恢復最新自動動作
+    collector.setMark(undefined);
+    expect(collector.getAction()).toBe('click @e2');
+  });
 });

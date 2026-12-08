@@ -64,6 +64,14 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
      playpilot clear events ga4
      playpilot clear
      ```
+   - 追蹤功能操作期間呼叫的 API 時間軸（供檢視呼叫順序或繪製 API Flow 流程圖）：
+     ```bash
+     playpilot clear network
+     playpilot mark "套用優惠券"                                    # 選填：手動分段（覆蓋自動動作標記，--clear 恢復自動標記）
+     # ... 執行 open / fill / click 等操作 ...
+     playpilot network --api --first-party --timeline              # 只列 fetch/xhr（排除 OPTIONS），依發起順序與步驟分段、不合併重複項
+     playpilot network --api --first-party --ignore sentry.io --timeline --json  # 結構化 JSON（含 startedAt/durationMs/pageUrl/action）
+     ```
    - 點擊會觸發頁面跳轉或開新分頁時，先啟用攔截以避免離開當前頁：
      ```bash
      playpilot intercept set --navigation all --popup block
@@ -187,6 +195,6 @@ macOS 上 Claude Code 的 Bash 沙箱（Seatbelt）會讓 Chromium 直接崩潰�
 - 驗收優先用 `check`（只回錯誤摘要），其次 `snapshot -i --scope/--viewport`，最後才截圖；可重複執行的回歸測試改用 `pp test`。
 - 避免用 `eval` 傾倒整份 `document.documentElement.outerHTML`。
 - `--limit 0` 與 `--full` 會輸出完整內容，只在預設摘要不足以定位問題時使用。
-- 需要程式解析時為指令加上 `--json`（單行 JSON；`console`、`network`、`check` 同樣受 `--limit` 限制）。
+- 需要程式解析時為指令加上 `--json`（單行 JSON；`console`、`network`、`check` 同樣受 `--limit` 限制，惟 `network --timeline` 預設不限制筆數）。
 - 嚴禁讀取、印出或提交 `~/.playpilot/auth/*.json` 的內容（內含敏感 Cookie／Token）。
 - **安全護欄**：`upload` 與自訂 `screenshot [path]` 預設禁止存取敏感目錄（`~/.ssh`、`~/.aws`、`~/.config`、`~/.claude`、系統瀏覽器設定檔、`~/.playpilot` 狀態區、`/etc` 等）與敏感檔名（`.env`、`*.pem`、`*.key`、`*.p12`、`*.tfstate` 等），且 `screenshot` 自訂路徑只接受 `.png/.jpg/.jpeg`。企業環境可於 `/Library/Application Support/PlayPilot/policy.json`（系統受管）、`~/.playpilot/policy.json` 或環境變數設定網域白名單（`PLAYPILOT_ALLOWED_ORIGINS`）、上傳允許目錄（`PLAYPILOT_UPLOAD_ROOTS`）、測試允許目錄（`PLAYPILOT_ALLOWED_TEST_ROOTS`）與停用 `eval`（`PLAYPILOT_DISABLE_EVAL=1`）；多層政策採單調收緊（交集）不可放寬，若遇安全政策封鎖應回報使用者而非嘗試繞過。

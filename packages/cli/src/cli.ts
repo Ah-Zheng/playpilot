@@ -22,6 +22,7 @@ import {
   formatConsoleLines,
   formatGa4JsonEntries,
   formatNetworkLines,
+  formatNetworkTimelineLines,
   parseLimit,
   takeLast,
 } from './format.js';
@@ -50,6 +51,7 @@ import {
   type InterceptConfig,
   type InterceptedKind,
   type InterceptedNavEntry,
+  type MarkData,
   type NetworkEntry,
   type OpenData,
   type PopupInterceptMode,
@@ -645,24 +647,85 @@ program
   .command('network')
   .description('查看網路請求紀錄')
   .option('--failed', '只顯示失敗或 HTTP >= 400 的請求', false)
-  .option('--limit <n>', '最多列出最近幾組（重複請求合併計算；0 表示不限制）', String(DEFAULT_LOG_LIMIT))
+  .option('--api', '只顯示 API 請求（fetch / xhr，排除靜態資源與 OPTIONS preflight）', false)
+  .option('--first-party', '只顯示與目前頁面同站的請求', false)
+  .option('--ignore <pattern>', '排除符合子字串或 /regex/ 的請求（可重複指定）', collectOption, [])
+  .option('--timeline', '以時間軸模式依發起順序與操作步驟分段顯示（不合併重複項，預設不限制筆數）', false)
+  .option('--limit <n>', '最多列出最近幾組／幾筆（0 表示不限制；一般模式預設 20，--timeline 預設 0）')
   .option('--full', '輸出完整 URL（含 query string），不合併重複項', false)
   .option('--clear', '讀取後清空紀錄', false)
   .option('--json', '以 JSON 格式輸出', false)
-  .action(async (opts: { failed: boolean; limit: string; full: boolean; clear: boolean; json: boolean }) => {
+  .action(
+    async (opts: {
+      failed: boolean;
+      api: boolean;
+      firstParty: boolean;
+      ignore: string[];
+      timeline: boolean;
+      limit?: string;
+      full: boolean;
+      clear: boolean;
+      json: boolean;
+    }) => {
+      try {
+        const defaultLimit = opts.timeline ? 0 : DEFAULT_LOG_LIMIT;
+        const limit = parseLimit(opts.limit, defaultLimit);
+        const payload: {
+          action: 'network';
+          failedOnly: boolean;
+          apiOnly?: boolean;
+          firstParty?: boolean;
+          ignore?: string[];
+          timeline?: boolean;
+          clear: boolean;
+        } = {
+          action: 'network',
+          failedOnly: opts.failed,
+          clear: opts.clear,
+        };
+        if (opts.api) payload.apiOnly = true;
+        if (opts.firstParty) payload.firstParty = true;
+        if (opts.ignore.length > 0) payload.ignore = opts.ignore;
+        if (opts.timeline) payload.timeline = true;
+
+        const entries = await sendCommand<NetworkEntry[]>(payload);
+        if (opts.json) {
+          printJson(takeLast(entries, limit));
+        } else if (entries.length === 0) {
+          process.stdout.write('(無網路請求紀錄)\n');
+        } else if (opts.timeline) {
+          writeLines(formatNetworkTimelineLines(entries, { limit, full: opts.full }));
+        } else {
+          writeLines(formatNetworkLines(entries, { limit, full: opts.full }));
+        }
+      } catch (err) {
+        handleError(err);
+      }
+    },
+  );
+
+program
+  .command('mark [label]')
+  .description('設定或清除目前的操作步驟標記（用於為後續 API 請求分段）')
+  .option('--clear', '清除手動標記，恢復由互動指令自動標記', false)
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(async (label: string | undefined, opts: { clear: boolean; json: boolean }) => {
     try {
-      const limit = parseLimit(opts.limit, DEFAULT_LOG_LIMIT);
-      const entries = await sendCommand<NetworkEntry[]>({
-        action: 'network',
-        failedOnly: opts.failed,
-        clear: opts.clear,
-      });
+      const trimmed = label?.trim();
+      if (!opts.clear && (!trimmed || trimmed.length === 0)) {
+        throw new Error('請指定標記名稱，或使用 --clear 清除手動標記');
+      }
+      const payload: { action: 'mark'; label?: string } = { action: 'mark' };
+      if (!opts.clear && trimmed) {
+        payload.label = trimmed;
+      }
+      const data = await sendCommand<MarkData>(payload);
       if (opts.json) {
-        printJson(takeLast(entries, limit));
-      } else if (entries.length === 0) {
-        process.stdout.write('(無網路請求紀錄)\n');
+        printJson(data);
+      } else if (opts.clear) {
+        process.stdout.write('已清除手動步驟標記\n');
       } else {
-        writeLines(formatNetworkLines(entries, { limit, full: opts.full }));
+        process.stdout.write(`已標記步驟: ${data.label}\n`);
       }
     } catch (err) {
       handleError(err);
