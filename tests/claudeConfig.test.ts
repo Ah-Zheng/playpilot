@@ -78,7 +78,6 @@ describe('claudeConfig 與沙箱偵測', () => {
       'Read(~/.playpilot/auth/**)',
       'Read(~/.playpilot/policy.json)',
       'Edit(~/.playpilot/policy.json)',
-      'Write(~/.playpilot/policy.json)',
       'Read(~/.playpilot/perf/**/trace.json)',
       'Read(~/.playpilot/test-results/**/*.zip)',
     ]);
@@ -93,6 +92,22 @@ describe('claudeConfig 與沙箱偵測', () => {
     expect(second.added.permissionsAsk).toEqual([]);
     expect(second.added.permissionsDeny).toEqual([]);
     expect(second.added.allowUnixSockets).toEqual([]);
+  });
+
+  it('mergeClaudeSettings 移除舊版 Write(policy.json) 規則並保留其他 deny 規則', () => {
+    const existing = {
+      permissions: {
+        deny: ['Bash(rm *)', 'Write(~/.playpilot/policy.json)', 'Edit(~/.playpilot/policy.json)'],
+      },
+    };
+
+    const result = mergeClaudeSettings(existing, { stateDir: fakeStateDir, homeDir: fakeHome });
+    const deny = (result.merged['permissions'] as Record<string, unknown>)['deny'] as string[];
+    expect(result.changed).toBe(true);
+    expect(result.removedLegacyWildcards).toContain('Write(~/.playpilot/policy.json)');
+    expect(deny).not.toContain('Write(~/.playpilot/policy.json)');
+    expect(deny).toContain('Bash(rm *)');
+    expect(deny.filter((rule) => rule === 'Edit(~/.playpilot/policy.json)')).toHaveLength(1);
   });
 
   it('applyClaudeSettings 支援 --dry-run 不寫入檔案', async () => {
@@ -151,7 +166,8 @@ describe('claudeConfig 與沙箱偵測', () => {
     const written = JSON.parse(await fs.readFile(result.settingsPath, 'utf8')) as Record<string, unknown>;
     const perms = written['permissions'] as Record<string, unknown>;
     expect(perms['deny']).toContain('Read(~/.playpilot/auth/**)');
-    expect(perms['deny']).toContain('Write(~/.playpilot/policy.json)');
+    expect(perms['deny']).toContain('Edit(~/.playpilot/policy.json)');
+    expect(perms['deny']).not.toContain('Write(~/.playpilot/policy.json)');
     expect(perms['ask']).toContain('Bash(pp test *)');
     expect(perms['ask']).toContain('Bash(pp eval *)');
   });

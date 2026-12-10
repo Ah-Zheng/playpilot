@@ -171,7 +171,6 @@ macOS 上 Claude Code 的 Bash 沙箱（Seatbelt）會讓 Chromium 直接崩潰�
          "Read(~/.playpilot/auth/**)",
          "Read(~/.playpilot/policy.json)",
          "Edit(~/.playpilot/policy.json)",
-         "Write(~/.playpilot/policy.json)",
          "Read(~/.playpilot/perf/**/trace.json)",
          "Read(~/.playpilot/test-results/**/*.zip)"
        ]

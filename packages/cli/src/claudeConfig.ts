@@ -128,6 +128,12 @@ const EXTRA_UNSANDBOXED_PATTERNS = [
 const LEGACY_BROAD_EXCLUDED = new Set(['playpilot *', 'pp *']);
 const LEGACY_BROAD_ALLOW = new Set(['Bash(playpilot *)', 'Bash(pp *)']);
 
+/** 舊版寫入的 Write(...) 路徑規則；Claude Code 以 Edit(...) 涵蓋所有寫檔工具，改由 Edit 規則取代 */
+function getLegacyDenyRules(stateDir: string = getStateDir(), homeDir: string = os.homedir()): Set<string> {
+  const base = toTildePath(stateDir, homeDir);
+  return new Set([`Write(${base}/policy.json)`]);
+}
+
 function expandCliPatterns(patterns: readonly string[], wrapBash: boolean): string[] {
   const out: string[] = [];
   for (const pat of patterns) {
@@ -194,8 +200,8 @@ export function getRequiredClaudeEntries(
     permissionsDeny: [
       `Read(${base}/auth/**)`,
       `Read(${base}/policy.json)`,
+      // Edit 規則涵蓋所有寫檔工具（Edit、Write、NotebookEdit），不需另列 Write
       `Edit(${base}/policy.json)`,
-      `Write(${base}/policy.json)`,
       `Read(${base}/perf/**/trace.json)`,
       `Read(${base}/test-results/**/*.zip)`,
     ],
@@ -261,7 +267,11 @@ export function mergeClaudeSettings(
     LEGACY_BROAD_ALLOW,
   );
   const ask = mergeListWithUpgrade(permissions['ask'], required.permissionsAsk);
-  const deny = mergeListWithUpgrade(permissions['deny'], required.permissionsDeny);
+  const deny = mergeListWithUpgrade(
+    permissions['deny'],
+    required.permissionsDeny,
+    getLegacyDenyRules(options.stateDir, options.homeDir),
+  );
 
   sandbox['excludedCommands'] = excluded.next;
   network['allowUnixSockets'] = sockets.next;
@@ -280,7 +290,7 @@ export function mergeClaudeSettings(
     permissionsAsk: ask.added,
     permissionsDeny: deny.added,
   };
-  const removedLegacyWildcards = [...excluded.removed, ...allow.removed];
+  const removedLegacyWildcards = [...excluded.removed, ...allow.removed, ...deny.removed];
   const changed =
     removedLegacyWildcards.length > 0 ||
     added.excludedCommands.length > 0 ||
@@ -524,7 +534,7 @@ export function formatApplyClaudeSettingsText(result: ApplyClaudeSettingsResult)
       lines.push(`原檔備份：${result.backupPath}`);
     }
     if (result.removedLegacyWildcards.length > 0) {
-      lines.push(`  - 移除過寬舊規則: ${result.removedLegacyWildcards.join(', ')}`);
+      lines.push(`  - 移除過寬或過時的舊規則: ${result.removedLegacyWildcards.join(', ')}`);
     }
     if (result.added.excludedCommands.length > 0) {
       lines.push(`  + sandbox.excludedCommands: 新增 ${result.added.excludedCommands.length} 項子指令規則`);

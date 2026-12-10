@@ -230,7 +230,7 @@ export async function runDoctor(options: RunDoctorOptions = {}): Promise<DoctorR
   } else {
     const missingGroups: string[] = [];
     if (claude.legacyWildcardsPresent.length > 0) {
-      missingGroups.push(`含有過寬舊版規則 ${claude.legacyWildcardsPresent.join(', ')}`);
+      missingGroups.push(`含有過寬或過時的舊版規則 ${claude.legacyWildcardsPresent.join(', ')}`);
     }
     if (claude.missingExcludedCommands.length > 0) {
       missingGroups.push(`sandbox.excludedCommands 缺少 ${claude.missingExcludedCommands.length} 項規則`);
