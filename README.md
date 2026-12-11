@@ -4,47 +4,31 @@
 
 ## 安裝（一般使用者）
 
-只支援 macOS，不需要原始碼，也不需要自己裝 Node。
-
-> Skill 只是給 AI 看的使用說明，實際操作瀏覽器的是 `playpilot` CLI，所以兩個都要裝。下面任一種方式都會一起裝好。
-
-**方式一：一鍵安裝（推薦）**
+只支援 macOS，不需要原始碼，也不需要自己裝 Node。在終端機貼上一行指令（實際網址請向維護者取得，或直接從共用資料夾執行）：
 
 ```bash
-curl -fsSL <發佈網址>/get-playpilot.sh | bash          # 從網址安裝
-bash /Volumes/<共用資料夾>/playpilot/get-playpilot.sh  # 從共用資料夾安裝
+curl -fsSL <發佈網址>/get-playpilot.sh | bash
+# 或從共用資料夾安裝
+bash /Volumes/<共用資料夾>/playpilot/get-playpilot.sh
 ```
 
-腳本會自動判斷 CPU 架構並驗證檔案完整性。要內附瀏覽器的完整版就加 `--full`。
+安裝程式會自動完成以下步驟，需要你同意的地方會詢問，直接按 Enter 就是採用建議值：
 
-**方式二：手動安裝**
+1. 判斷 CPU 架構、下載並驗證 SHA256，安裝 `playpilot` / `pp` 指令與 AI Skill
+2. `~/.local/bin` 不在 `PATH` 時，詢問要不要加入 `~/.zshrc`
+3. 電腦上沒有 Chrome 或 Edge 時，詢問要不要下載 Chromium
+4. 偵測到 Claude Code 時，詢問要不要自動設定 `~/.claude/settings.json`（會先備份，且不開放 `~/.playpilot/auth/**`）
 
-M 系列晶片選 `arm64`，Intel 選 `x64`（左上角  →「關於這台 Mac」可查）：
+裝完會列出結果與還要做的事，通常只剩：**開新的終端機視窗**、**重開 Claude Code**。不想被詢問就加上 `--yes`（`curl ... | bash -s -- --yes`），全部採用建議值。
 
-```bash
-tar xzf playpilot-<version>-darwin-arm64-lite.tar.gz
-./playpilot-<version>-darwin-arm64-lite/install.sh
-playpilot doctor
-```
+- 檢查環境：`playpilot doctor`
+- 升級：重跑同一行安裝指令
+- 移除：`~/.local/share/playpilot/current/install.sh --uninstall`（會保留 `~/.playpilot` 內的登入態）
+- 使用其他 AI 工具時，把 `~/.local/share/playpilot/current/app/skills/playpilot/SKILL.md` 放到該工具讀取 Skill 的位置
 
-**lite 還是 full**
+> Skill 只是給 AI 看的使用說明，實際操作瀏覽器的是 `playpilot` CLI，安裝程式會兩個一起裝好。
 
-| 版本 | 瀏覽器 | 適合 |
-|---|---|---|
-| `lite`（預設） | 用電腦上已有的 Chrome 或 Edge | 大多數人 |
-| `full` | 內附 Chromium | 沒裝 Chrome，或要離線使用 |
-
-lite 版如果找不到 Chrome 或 Edge，執行 `playpilot install-browser` 下載瀏覽器。
-
-**裝完之後**
-
-- 確認 `~/.local/bin` 在 `PATH` 裡，再執行 `playpilot doctor` 檢查環境。
-- **在 Claude Code 沙箱環境使用**：執行 `playpilot setup-claude`（或在安裝時加上 `--configure-claude`），會自動備份並安全合併 `~/.claude/settings.json` 所需的沙箱排除與權限設定（不開放 `~/.playpilot/auth/**`）。
-- **重開 Claude Code**，Skill 與設定才會載入（已自動連結到 `~/.claude/skills/playpilot`）。
-- 使用其他 AI 工具時，把 `~/.local/share/playpilot/current/app/skills/playpilot/SKILL.md` 放到該工具讀取 Skill 的位置。
-- 移除：`~/.local/share/playpilot/current/install.sh --uninstall`（會保留 `~/.playpilot` 內的登入態）。
-
-更多細節見「[macOS 可攜包](#macos-可攜包)」。
+手動安裝、內附瀏覽器的 full 版與其他參數見「[macOS 可攜包](#macos-可攜包)」。
 
 ## 快速開始（開發者，從原始碼安裝）
 
@@ -75,7 +59,7 @@ npm link   # 只在目前的 Node 版本下可用；要跨版本使用請改跑 
 | 版本 | 內容 | 瀏覽器 |
 |---|---|---|
 | full | Node runtime + PlayPilot + Chromium | 內附 Chromium，離線可用 |
-| lite（檔名帶 `-lite`） | Node runtime + PlayPilot | 使用系統 Google Chrome / Edge；沒有時執行 `playpilot install-browser` 下載至 `~/.playpilot/browsers` |
+| lite（檔名帶 `-lite`） | Node runtime + PlayPilot | 使用系統 Google Chrome / Edge；沒有時安裝程式會詢問是否下載 Chromium（之後也可執行 `playpilot install-browser`） |
 
 ### 一鍵安裝
 
@@ -93,9 +77,24 @@ bash /Volumes/<共用資料夾>/playpilot/get-playpilot.sh
 bash get-playpilot.sh --uninstall
 ```
 
-參數：`--from <網址|目錄>`、`--full` / `--lite`（預設 lite）、`--version <x.y.z>`（預設讀取來源的 `LATEST`），也可以改用環境變數 `PLAYPILOT_DIST_URL`、`PLAYPILOT_VARIANT`、`PLAYPILOT_VERSION` 設定。
+參數：
+
+| 參數 | 說明 |
+|---|---|
+| `--from <網址\|目錄>` | 發佈來源（打包時有寫入預設來源就不用帶） |
+| `--full` / `--lite` | 版本，預設 lite（使用系統 Chrome / Edge，沒有時詢問是否下載 Chromium） |
+| `--version <x.y.z>` | 指定版本，預設讀取來源的 `LATEST` |
+| `-y`, `--yes` | 不詢問，全部採用建議值 |
+| `--no-modify-path` | 不修改 `~/.zshrc` 等 shell 設定檔 |
+| `--no-browser` | 找不到 Chrome / Edge 時也不下載 Chromium |
+| `--configure-claude` | 不詢問，直接設定 Claude Code |
+| `--allow-unnotarized` | 對未公證的包移除隔離屬性（見下方「打包」說明） |
+
+互動詢問從 `/dev/tty` 讀取，所以 `curl | bash` 也能回答；沒有終端機（例如 CI）時不會詢問，也不會修改任何設定檔，只套用明確指定的參數。對應的環境變數：`PLAYPILOT_DIST_URL`、`PLAYPILOT_VARIANT`、`PLAYPILOT_VERSION`、`PLAYPILOT_ASSUME_YES`、`PLAYPILOT_NONINTERACTIVE`、`PLAYPILOT_MODIFY_PATH`、`PLAYPILOT_INSTALL_BROWSER`。
 
 ### 手動安裝
+
+M 系列晶片選 `arm64`，Intel 選 `x64`（左上角  →「關於這台 Mac」可查）：
 
 ```bash
 tar xzf playpilot-<version>-darwin-arm64.tar.gz
@@ -103,7 +102,7 @@ tar xzf playpilot-<version>-darwin-arm64.tar.gz
 playpilot doctor
 ```
 
-`install.sh` 會把程式放到 `~/.local/share/playpilot/versions/<名稱>`、以 `current` 連結指向目前版本，在 `~/.local/bin` 建立 `playpilot` / `pp` 連結，並連結 Skill 到 `~/.claude/skills/playpilot`（有 `~/.gemini` 時也會連結）。升級時解壓新版再執行一次 `install.sh` 即可，舊版會自動清除。可用的環境變數：`PLAYPILOT_INSTALL_DIR`、`PLAYPILOT_BIN_DIR`、`PLAYPILOT_SKIP_SKILL_LINK=1`、`PLAYPILOT_KEEP_OLD=1`。
+`install.sh` 會把程式放到 `~/.local/share/playpilot/versions/<名稱>`、以 `current` 連結指向目前版本，在 `~/.local/bin` 建立 `playpilot` / `pp` 連結，並連結 Skill 到 `~/.claude/skills/playpilot`（有 `~/.gemini` 時也會連結）。接著會依序詢問是否加入 `PATH`、下載 Chromium（找不到 Chrome / Edge 時）與設定 Claude Code，最後列出安裝結果；`install.sh` 支援與一鍵安裝相同的 `--yes`、`--no-modify-path`、`--no-browser`、`--configure-claude`、`--allow-unnotarized`。升級時解壓新版再執行一次 `install.sh` 即可，舊版會自動清除。可用的環境變數：`PLAYPILOT_INSTALL_DIR`、`PLAYPILOT_BIN_DIR`、`PLAYPILOT_SKIP_SKILL_LINK=1`、`PLAYPILOT_KEEP_OLD=1`。
 
 移除：`~/.local/share/playpilot/current/install.sh --uninstall`（保留 `~/.playpilot` 內的狀態與登入態）。
 

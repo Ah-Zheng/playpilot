@@ -1,15 +1,24 @@
 #!/usr/bin/env bash
 # PlayPilot 可攜包安裝腳本（隨包附帶）。
-#   ./install.sh                       安裝或升級
+#   ./install.sh                       安裝或升級（互動詢問 PATH、瀏覽器、Claude Code 設定，Enter 採預設值）
+#   ./install.sh --yes                 不詢問，全部採用建議值（加入 PATH、缺瀏覽器時下載、設定 Claude Code）
 #   ./install.sh --configure-claude    安裝並自動設定 ~/.claude/settings.json
+#   ./install.sh --no-modify-path      不修改 shell 設定檔（~/.zshrc 等）
+#   ./install.sh --no-browser          lite 版找不到瀏覽器時也不下載 Chromium
 #   ./install.sh --allow-unnotarized   允許對未公證可攜包移除隔離屬性（com.apple.quarantine）
 #   ./install.sh --uninstall           移除程式與連結（保留 ~/.playpilot 狀態與登入態）
+#
+# 互動詢問一律從 /dev/tty 讀取，因此 curl | bash 時也能回答；沒有終端機時不詢問，只採用明確指定的選項。
 #
 # 環境變數：
 #   PLAYPILOT_INSTALL_DIR        安裝目錄（預設 ~/.local/share/playpilot）
 #   PLAYPILOT_BIN_DIR            指令連結目錄（預設 ~/.local/bin）
 #   PLAYPILOT_SKIP_SKILL_LINK    設為 1 時不連結 Claude / Gemini Skill
+#   PLAYPILOT_ASSUME_YES         設為 1 時等同 --yes
+#   PLAYPILOT_NONINTERACTIVE     設為 1 時不詢問（即使有終端機）
 #   PLAYPILOT_CONFIGURE_CLAUDE   設為 1 時自動執行 playpilot setup-claude
+#   PLAYPILOT_MODIFY_PATH        設為 0 時等同 --no-modify-path，設為 1 時不詢問直接加入
+#   PLAYPILOT_INSTALL_BROWSER    設為 0 時等同 --no-browser，設為 1 時不詢問直接下載
 #   PLAYPILOT_ALLOW_UNNOTARIZED  設為 1 時對未公證包移除 com.apple.quarantine（公司電腦請優先用已公證包）
 #   PLAYPILOT_KEEP_OLD           設為 1 時保留舊版本目錄
 set -euo pipefail
@@ -29,6 +38,140 @@ validate_install_root() {
       exit 1
       ;;
   esac
+}
+
+ASSUME_YES="${PLAYPILOT_ASSUME_YES:-0}"
+# 安裝結果摘要，最後統一輸出
+SUMMARY=()
+summary() {
+  local tilde='~'
+  SUMMARY+=("$1|${2//"$HOME"/$tilde}")
+}
+
+# 能否互動：curl | bash 時 stdin 是管線，改從 /dev/tty 讀取
+can_prompt() {
+  [ "$ASSUME_YES" != "1" ] && [ "${PLAYPILOT_NONINTERACTIVE:-0}" != "1" ] && (: </dev/tty) 2>/dev/null
+}
+
+# ask <提示> <預設 y|n>：回傳 0 表示同意。--yes 一律同意；
+# 無法互動時一律不同意，避免在 CI 等環境未經同意修改使用者設定檔
+ask() {
+  local question="$1" default="$2" hint reply=""
+  [ "$ASSUME_YES" = "1" ] && return 0
+  can_prompt || return 1
+  if [ "$default" = "y" ]; then hint="[Y/n]"; else hint="[y/N]"; fi
+  read -r -p "    ? $question $hint " reply </dev/tty || true
+  reply="${reply:-$default}"
+  case "$reply" in
+    [yY]|[yY][eE][sS]) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# 依使用者的登入 shell 決定要寫入的設定檔
+shell_rc_file() {
+  case "$(basename "${SHELL:-/bin/zsh}")" in
+    bash) echo "$HOME/.bash_profile" ;;
+    fish) echo "" ;;
+    *) echo "${ZDOTDIR:-$HOME}/.zshrc" ;;
+  esac
+}
+
+ensure_path() {
+  case ":$PATH:" in
+    *":$BIN_DIR:"*)
+      summary ok "PATH 已包含 $BIN_DIR"
+      return
+      ;;
+  esac
+  local rc line marker="# PlayPilot" home_var='$HOME'
+  rc="$(shell_rc_file)"
+  # 以 $HOME 表示家目錄（不用 ~：雙引號內的 ~ 不會展開，照抄會失效）
+  line="export PATH=\"${BIN_DIR/#"$HOME"/$home_var}:\$PATH\""
+  if [ -z "$rc" ]; then
+    summary warn "$BIN_DIR 不在 PATH 中，請自行加入 shell 設定（fish: fish_add_path $BIN_DIR）"
+    return
+  fi
+  if [ -f "$rc" ] && grep -qF "$line" "$rc"; then
+    summary todo "$rc 已設定 PATH，開新終端機視窗後生效（或執行 source $rc）"
+    return
+  fi
+  local mode="${PLAYPILOT_MODIFY_PATH:-ask}"
+  if [ "$mode" = "1" ] || { [ "$mode" != "0" ] && ask "$BIN_DIR 不在 PATH 中，是否自動加入 $rc？" y; }; then
+    printf '\n%s\n%s\n' "$marker" "$line" >> "$rc"
+    summary todo "已將 $BIN_DIR 加入 $rc，開新終端機視窗後生效（或執行 source $rc）"
+  else
+    summary warn "$BIN_DIR 不在 PATH 中，請在 $rc 加入：$line"
+  fi
+}
+
+# lite 版：沒有可用瀏覽器時詢問是否下載 Chromium（以 doctor --json 的 resolvedBrowser 判斷）
+ensure_browser() {
+  local report resolved
+  report="$("$BIN_DIR/playpilot" doctor --json </dev/null 2>/dev/null || true)"
+  if ! printf '%s' "$report" | grep -q '"resolvedBrowser"'; then
+    summary warn "無法執行 playpilot 檢查瀏覽器，請執行 playpilot doctor 查看原因"
+    return
+  fi
+  resolved="$(printf '%s' "$report" | sed -n 's/.*"resolvedBrowser": *"\([a-z]*\)".*/\1/p' | head -1)"
+  if [ -n "$resolved" ]; then
+    summary ok "瀏覽器：$resolved"
+    return
+  fi
+  local mode="${PLAYPILOT_INSTALL_BROWSER:-ask}"
+  if [ "$mode" = "1" ] || { [ "$mode" != "0" ] && ask "找不到 Google Chrome / Edge，是否下載 Chromium（約 150 MB）？" y; }; then
+    echo "==> 下載 Chromium"
+    if "$BIN_DIR/playpilot" install-browser </dev/null; then
+      summary ok "瀏覽器：已下載 Chromium"
+    else
+      summary warn "Chromium 下載失敗，稍後可執行 playpilot install-browser 重試"
+    fi
+  else
+    summary warn "沒有可用瀏覽器，請安裝 Google Chrome 或執行 playpilot install-browser"
+  fi
+}
+
+ensure_claude() {
+  [ -d "$HOME/.claude" ] || return 0
+  if [ "${PLAYPILOT_CONFIGURE_CLAUDE:-0}" = "1" ] \
+    || ask "偵測到 Claude Code，是否自動設定 ~/.claude/settings.json（沙箱排除與權限，會先備份）？" y; then
+    echo "==> 設定 Claude Code（~/.claude/settings.json）"
+    if "$BIN_DIR/playpilot" setup-claude </dev/null; then
+      summary ok "Claude Code 設定已補齊"
+    else
+      summary warn "Claude Code 設定失敗，稍後可執行 playpilot setup-claude"
+    fi
+  else
+    summary warn "略過 Claude Code 設定；在沙箱中使用前請執行 playpilot setup-claude"
+  fi
+  summary todo "重開 Claude Code，Skill 與設定才會載入"
+}
+
+print_summary() {
+  local item level text icon todo=()
+  echo ""
+  echo "==> 安裝結果"
+  for item in "${SUMMARY[@]}"; do
+    level="${item%%|*}"
+    text="${item#*|}"
+    case "$level" in
+      ok) icon="✅" ;;
+      warn) icon="⚠️ " ;;
+      todo) todo+=("$text"); continue ;;
+    esac
+    echo "    $icon $text"
+  done
+  if [ "${#todo[@]}" -gt 0 ]; then
+    echo ""
+    echo "==> 接下來"
+    for text in "${todo[@]}"; do
+      echo "    👉 $text"
+    done
+  fi
+  echo ""
+  local tilde='~'
+  echo "    完整環境檢查：playpilot doctor"
+  echo "    移除：${INSTALL_ROOT//"$HOME"/$tilde}/current/install.sh --uninstall"
 }
 
 read_info() {
@@ -104,8 +247,21 @@ install() {
       echo "    此包未經 Apple 公證，依 --allow-unnotarized 移除隔離屬性（com.apple.quarantine）"
       xattr -dr com.apple.quarantine "$PKG_DIR" 2>/dev/null || true
     elif xattr -p com.apple.quarantine "$PKG_DIR/runtime/node" >/dev/null 2>&1; then
-      echo "    提示: 此包未經 Apple 公證且帶有下載隔離屬性（為避免觸發公司 EDR 告警，預設不自動移除）。"
-      echo "          公司環境請優先使用已簽章公證版；若確認來源可信，可加上 --allow-unnotarized 重新執行安裝。"
+      echo "    此包未經 Apple 公證且帶有下載隔離屬性，macOS 可能會阻止執行（公司環境請優先使用已簽章公證版）。"
+      # 預設 N：避免在公司電腦未經同意就繞過 Gatekeeper；--yes 也不會自動同意
+      local reply=""
+      if [ "${PLAYPILOT_NONINTERACTIVE:-0}" != "1" ] && (: </dev/tty) 2>/dev/null; then
+        read -r -p "    ? 確認來源可信，要移除隔離屬性嗎？[y/N] " reply </dev/tty || true
+      fi
+      case "$reply" in
+        [yY]|[yY][eE][sS])
+          xattr -dr com.apple.quarantine "$PKG_DIR" 2>/dev/null || true
+          echo "    已移除隔離屬性"
+          ;;
+        *)
+          echo "    保留隔離屬性；若之後無法執行，可加上 --allow-unnotarized 重新安裝"
+          ;;
+      esac
     fi
   fi
 
@@ -134,57 +290,27 @@ install() {
     fi
     ln -sfn "$INSTALL_ROOT/current/bin/playpilot" "$BIN_DIR/$cmd"
   done
-  echo "    已建立指令: $BIN_DIR/playpilot、$BIN_DIR/pp"
-
-  case ":$PATH:" in
-    *":$BIN_DIR:"*) ;;
-    *)
-      echo "    注意: $BIN_DIR 不在 PATH 中，請在 ~/.zshrc 加入："
-      echo "      export PATH=\"$BIN_DIR:\$PATH\""
-      ;;
-  esac
+  summary ok "指令：$BIN_DIR/playpilot、$BIN_DIR/pp（PlayPilot ${version}）"
 
   if [ "${PLAYPILOT_SKIP_SKILL_LINK:-0}" != "1" ]; then
+    local linked=()
     for target in "${SKILL_TARGETS[@]}"; do
       mkdir -p "$target"
       for skill in playpilot playpilot-test; do
         if [ -d "$INSTALL_ROOT/current/app/skills/$skill" ]; then
           ln -sfn "$INSTALL_ROOT/current/app/skills/$skill" "$target/$skill"
-          echo "    已連結 Skill: $target/$skill"
+          linked+=("$target/$skill")
         fi
       done
     done
-  fi
-
-  if [ "$variant" = "lite" ]; then
-    echo "    lite 版不含 Chromium：預設使用系統 Google Chrome / Edge，"
-    echo "    若都沒有請執行 playpilot install-browser 下載 Chromium"
-  fi
-
-  if [ -d "$HOME/.claude" ]; then
-    if [ "${PLAYPILOT_CONFIGURE_CLAUDE:-0}" = "1" ]; then
-      echo ""
-      echo "==> 設定 Claude Code（~/.claude/settings.json）"
-      "$BIN_DIR/playpilot" setup-claude || true
-    elif [ -t 0 ] && [ -t 1 ]; then
-      echo ""
-      local reply=""
-      read -r -p "偵測到 Claude Code，是否自動設定 ~/.claude/settings.json（沙箱排除與權限）？[y/N] " reply || true
-      case "$reply" in
-        [yY]|[yY][eE][sS])
-          "$BIN_DIR/playpilot" setup-claude || true
-          ;;
-        *)
-          echo "    略過 Claude Code 設定；日後可執行 playpilot setup-claude 自動補齊"
-          ;;
-      esac
-    else
-      echo "    提示: 若在 Claude Code 沙箱環境使用，請執行 playpilot setup-claude 自動補齊 ~/.claude/settings.json"
-    fi
+    [ "${#linked[@]}" -gt 0 ] && summary ok "Skill：${linked[*]}"
   fi
 
   echo ""
-  "$BIN_DIR/playpilot" doctor || true
+  ensure_path
+  ensure_browser
+  ensure_claude
+  print_summary
 }
 
 MODE="install"
@@ -202,8 +328,20 @@ while [ $# -gt 0 ]; do
       PLAYPILOT_ALLOW_UNNOTARIZED=1
       shift
       ;;
+    -y|--yes)
+      ASSUME_YES=1
+      shift
+      ;;
+    --no-modify-path)
+      PLAYPILOT_MODIFY_PATH=0
+      shift
+      ;;
+    --no-browser)
+      PLAYPILOT_INSTALL_BROWSER=0
+      shift
+      ;;
     *)
-      echo "用法: $0 [--configure-claude] [--allow-unnotarized] [--uninstall]" >&2
+      echo "用法: $0 [--yes] [--configure-claude] [--no-modify-path] [--no-browser] [--allow-unnotarized] [--uninstall]" >&2
       exit 1
       ;;
   esac
