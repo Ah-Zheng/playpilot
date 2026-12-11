@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import {
   BROWSER_PREFERENCES,
   buildDefaultScreenshotPath,
@@ -30,6 +31,16 @@ import { formatPerfText } from './perf/format.js';
 import { runPerfAudit, type PerfAuditOptions } from './perf/runner.js';
 import { formatDoctorText, getBrowsersPath, getPlayPilotVersion, getPlaywrightCliPath, runDoctor } from './doctor.js';
 import { resolveFillInputValue, SAFE_FILL_ENV_PREFIX } from './input.js';
+import {
+  assertScriptExists,
+  buildUninstallPlan,
+  buildUpdatePlan,
+  compareVersions,
+  fetchLatestVersion,
+  resolvePortableInstall,
+  resolveUpdateSource,
+  runScript,
+} from './selfManage.js';
 import {
   applyClaudeSettings,
   formatApplyClaudeSettingsText,
@@ -1263,6 +1274,89 @@ program
         throw new Error(`Chromium 安裝失敗（exit code ${code}），請確認網路連線後重試`);
       }
       process.stdout.write('Chromium 安裝完成，可執行 playpilot doctor 確認\n');
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+program
+  .command('update')
+  .description('更新 macOS 可攜包至發佈來源的最新版（沿用安裝時的來源與 lite/full 版本）')
+  .option('--check', '只檢查是否有新版，不安裝', false)
+  .option('--from <source>', '發佈來源（HTTPS 網址或共用資料夾），預設沿用安裝時的來源')
+  .option('--force', '即使已是最新版也重新安裝', false)
+  .option('-y, --yes', '安裝過程不詢問，全部採用建議值', false)
+  .option('--json', '以 JSON 格式輸出（僅搭配 --check）', false)
+  .action(async (opts: { check: boolean; from?: string; force: boolean; yes: boolean; json: boolean }) => {
+    try {
+      const install = await resolvePortableInstall();
+      const source = resolveUpdateSource(install, opts.from);
+      const current = getPlayPilotVersion();
+      const latest = await fetchLatestVersion(source);
+      const plan = buildUpdatePlan({
+        install,
+        currentVersion: current,
+        latestVersion: latest,
+        source,
+        force: opts.force,
+        assumeYes: opts.yes,
+      });
+      const updateAvailable = compareVersions(latest, current) > 0;
+      if (opts.check) {
+        if (opts.json) {
+          printJson({ current, latest, updateAvailable, source });
+        } else {
+          process.stdout.write(
+            updateAvailable
+              ? `有新版可用：${current} → ${latest}，執行 playpilot update 更新\n`
+              : `已是最新版（${current}）\n`,
+          );
+        }
+        return;
+      }
+      if (!plan.needed) {
+        process.stdout.write(`已是最新版（${current}），要重新安裝請加 --force\n`);
+        return;
+      }
+      await assertScriptExists(
+        plan.script,
+        '此版本的可攜包未內附 get-playpilot.sh，請重跑一次一鍵安裝指令升級，之後即可使用 playpilot update',
+      );
+      process.stdout.write(`==> 更新 PlayPilot ${current} → ${latest}\n`);
+      const code = await runScript(plan.script, plan.args, plan.env);
+      if (code !== 0) {
+        throw new Error(`更新失敗（exit code ${code}），目前版本 ${current} 未受影響時可直接重試`);
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+program
+  .command('uninstall')
+  .description('移除 macOS 可攜包（保留 ~/.playpilot 內的狀態與登入態）')
+  .option('-y, --yes', '不詢問直接移除', false)
+  .action(async (opts: { yes: boolean }) => {
+    try {
+      const install = await resolvePortableInstall();
+      const plan = buildUninstallPlan(install);
+      await assertScriptExists(plan.script, `可改為手動刪除 ${install.installRoot} 與 ~/.local/bin 下的 playpilot / pp 連結`);
+      if (!opts.yes) {
+        if (!process.stdin.isTTY) {
+          throw new Error('非互動環境請加上 --yes 確認移除');
+        }
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        const answer = await rl.question(`確定要移除 ${install.installRoot} 的 PlayPilot 嗎？[y/N] `);
+        rl.close();
+        if (!/^y(es)?$/i.test(answer.trim())) {
+          process.stdout.write('已取消\n');
+          return;
+        }
+      }
+      const code = await runScript(plan.script, plan.args, plan.env);
+      if (code !== 0) {
+        throw new Error(`移除失敗（exit code ${code}）`);
+      }
     } catch (err) {
       handleError(err);
     }

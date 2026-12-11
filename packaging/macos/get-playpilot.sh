@@ -149,6 +149,14 @@ main() {
   fi
   [ -n "$src" ] || fail "未指定發佈來源，請加上 --from <網址或目錄> 或設定 PLAYPILOT_DIST_URL"
   src="${src#file://}"
+  case "$src" in
+    *$'\n'*|*$'\r'*) fail "發佈來源不可包含換行字元" ;;
+    http://*|https://*) ;;
+    *)
+      [ -d "$src" ] || fail "發佈來源目錄不存在: $src"
+      src="$(cd "$src" && pwd)"
+      ;;
+  esac
   case "$variant" in full|lite) ;; *) fail "版本只支援 full | lite" ;; esac
   if [[ "$src" == http://* ]] && [ "$allow_http" = "1" ]; then
     echo "警告: 正使用明文 HTTP 來源（${src}），傳輸過程無法防止中間人竄改" >&2
@@ -180,7 +188,9 @@ main() {
   verify_sha256 "$tmp/$name.tar.gz.sha256" "$tmp/$name.tar.gz" "$name.tar.gz"
 
   tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
-  PLAYPILOT_CONFIGURE_CLAUDE="$configure_claude" \
+  # 記錄來源，供 playpilot update 沿用
+  PLAYPILOT_INSTALL_SOURCE="$src" \
+    PLAYPILOT_CONFIGURE_CLAUDE="$configure_claude" \
     PLAYPILOT_ALLOW_UNNOTARIZED="$allow_unnotarized" \
     bash "$tmp/$name/install.sh" ${install_args[@]+"${install_args[@]}"}
 }

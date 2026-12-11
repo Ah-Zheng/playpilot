@@ -22,8 +22,8 @@ bash /Volumes/<共用資料夾>/playpilot/get-playpilot.sh
 裝完會列出結果與還要做的事，通常只剩：**開新的終端機視窗**、**重開 Claude Code**。不想被詢問就加上 `--yes`（`curl ... | bash -s -- --yes`），全部採用建議值。
 
 - 檢查環境：`playpilot doctor`
-- 升級：重跑同一行安裝指令
-- 移除：`~/.local/share/playpilot/current/install.sh --uninstall`（會保留 `~/.playpilot` 內的登入態）
+- 升級：`playpilot update`（`--check` 只檢查是否有新版），會沿用安裝時的來源與 lite／full 版本
+- 移除：`playpilot uninstall`，會一併移除安裝時加入 `~/.zshrc` 的 PATH 設定，並保留 `~/.playpilot` 內的登入態
 - 使用其他 AI 工具時，把 `~/.local/share/playpilot/current/app/skills/playpilot/SKILL.md` 放到該工具讀取 Skill 的位置
 
 > Skill 只是給 AI 看的使用說明，實際操作瀏覽器的是 `playpilot` CLI，安裝程式會兩個一起裝好。
@@ -104,7 +104,17 @@ playpilot doctor
 
 `install.sh` 會把程式放到 `~/.local/share/playpilot/versions/<名稱>`、以 `current` 連結指向目前版本，在 `~/.local/bin` 建立 `playpilot` / `pp` 連結，並連結 Skill 到 `~/.claude/skills/playpilot`（有 `~/.gemini` 時也會連結）。接著會依序詢問是否加入 `PATH`、下載 Chromium（找不到 Chrome / Edge 時）與設定 Claude Code，最後列出安裝結果；`install.sh` 支援與一鍵安裝相同的 `--yes`、`--no-modify-path`、`--no-browser`、`--configure-claude`、`--allow-unnotarized`。升級時解壓新版再執行一次 `install.sh` 即可，舊版會自動清除。可用的環境變數：`PLAYPILOT_INSTALL_DIR`、`PLAYPILOT_BIN_DIR`、`PLAYPILOT_SKIP_SKILL_LINK=1`、`PLAYPILOT_KEEP_OLD=1`。
 
-移除：`~/.local/share/playpilot/current/install.sh --uninstall`（保留 `~/.playpilot` 內的狀態與登入態）。
+安裝時會在 `~/.local/share/playpilot/install-info` 記錄發佈來源、lite／full 與指令目錄，供 `playpilot update` 沿用；手動解壓安裝沒有來源記錄，第一次更新請加 `--from <發佈網址或共用資料夾>`。
+
+更新與移除：
+
+```bash
+playpilot update --check          # 只檢查是否有新版（可加 --json）
+playpilot update                  # 下載、驗證並安裝最新版（--yes 不詢問、--force 強制重裝、--from 指定來源）
+playpilot uninstall               # 移除程式、連結與 PATH 設定（--yes 不詢問），保留 ~/.playpilot 狀態與登入態
+```
+
+`update` 只接受 HTTPS 網址或本機／共用資料夾作為來源，實際下載與 SHA256 驗證由包內的 `get-playpilot.sh` 執行；0.8.1（含）以前的包未內附該腳本，請重跑一次一鍵安裝指令後即可使用。原始碼安裝請改用 `git pull && ./scripts/setup.sh`。
 
 ### 瀏覽器來源
 
@@ -150,6 +160,8 @@ playpilot start --browser chrome # 改用系統 Google Chrome（auto | bundled |
 playpilot doctor                 # 檢查 Node、瀏覽器來源、狀態目錄、daemon 與 Claude Code 設定
 playpilot setup-claude           # 自動補齊 ~/.claude/settings.json 沙箱排除與權限（支援 --dry-run / --scope project）
 playpilot install-browser        # 下載 Playwright Chromium（lite 版或缺少瀏覽器時，加 --force 強制重裝）
+playpilot update [--check]       # 更新 macOS 可攜包至最新版（--check 只檢查）
+playpilot uninstall              # 移除 macOS 可攜包（保留 ~/.playpilot 登入態）
 ```
 
 ### 頁面快照與互動（`@eN` 元素編號）
@@ -225,7 +237,7 @@ playpilot auth delete work       # 刪除指定登入態
   ```
   設定 `allowedOrigins` 後，`playpilot open`、`pp perf`、瀏覽器內的所有網路請求以及 `pp test` 都會只放行白名單內的網域；可用 `playpilot doctor` 確認目前生效的安全政策。
 
-除 `install-browser` 外，所有指令皆支援 `--json` 輸出結構化 JSON。
+除 `install-browser`、`update`（僅 `--check` 支援）與 `uninstall` 外，所有指令皆支援 `--json` 輸出結構化 JSON。
 
 ## 搭配 AI Agent（Claude Code / Antigravity）
 

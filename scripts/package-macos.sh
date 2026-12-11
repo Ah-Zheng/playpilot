@@ -234,7 +234,8 @@ assemble() {
   cp "$ROOT_DIR/packaging/macos/launcher.sh" "$pkg/bin/playpilot"
   ln -s playpilot "$pkg/bin/pp"
   cp "$ROOT_DIR/packaging/macos/install.sh" "$pkg/install.sh"
-  chmod +x "$pkg/bin/playpilot" "$pkg/install.sh" "$pkg/runtime/node"
+  cp "$OUT_DIR/get-playpilot.sh" "$pkg/get-playpilot.sh"
+  chmod +x "$pkg/bin/playpilot" "$pkg/install.sh" "$pkg/get-playpilot.sh" "$pkg/runtime/node"
   if [ "$variant" = "full" ]; then
     ditto "$CACHE_DIR/browsers-$arch" "$pkg/browsers"
     rm -f "$pkg"/browsers/.playwright-*
@@ -278,19 +279,21 @@ for arch in "${ARCHES[@]}"; do
 done
 
 echo "==> [3] 組裝可攜包"
+# 一鍵安裝腳本須先產生：除了放在 release/，也會放進每個包供 playpilot update 使用
+mkdir -p "$OUT_DIR"
+# 以 ENVIRON 傳值避免 awk -v 解讀跳脫字元；%q 確保網址寫入後仍是合法的 shell 字串
+DIST_URL_LINE="DEFAULT_DIST_URL=$(printf '%q' "${PLAYPILOT_DIST_URL:-}")" \
+  awk '/# @@DIST_URL@@$/ { print ENVIRON["DIST_URL_LINE"]; next } { print }' \
+  "$ROOT_DIR/packaging/macos/get-playpilot.sh" > "$OUT_DIR/get-playpilot.sh"
+chmod +x "$OUT_DIR/get-playpilot.sh"
 for arch in "${ARCHES[@]}"; do
   for variant in "${VARIANTS[@]}"; do
     assemble "$arch" "$variant"
   done
 done
 
-echo "==> [4] 產生一鍵安裝腳本"
+echo "==> [4] 產生 LATEST"
 printf '%s\n' "$VERSION" > "$OUT_DIR/LATEST"
-# 以 ENVIRON 傳值避免 awk -v 解讀跳脫字元；%q 確保網址寫入後仍是合法的 shell 字串
-DIST_URL_LINE="DEFAULT_DIST_URL=$(printf '%q' "${PLAYPILOT_DIST_URL:-}")" \
-  awk '/# @@DIST_URL@@$/ { print ENVIRON["DIST_URL_LINE"]; next } { print }' \
-  "$ROOT_DIR/packaging/macos/get-playpilot.sh" > "$OUT_DIR/get-playpilot.sh"
-chmod +x "$OUT_DIR/get-playpilot.sh"
 echo "    產出: $OUT_DIR/get-playpilot.sh、$OUT_DIR/LATEST（預設來源: ${PLAYPILOT_DIST_URL:-未設定}）"
 
 echo ""

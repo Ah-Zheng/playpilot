@@ -21,6 +21,7 @@
 #   PLAYPILOT_INSTALL_BROWSER    設為 0 時等同 --no-browser，設為 1 時不詢問直接下載
 #   PLAYPILOT_ALLOW_UNNOTARIZED  設為 1 時對未公證包移除 com.apple.quarantine（公司電腦請優先用已公證包）
 #   PLAYPILOT_KEEP_OLD           設為 1 時保留舊版本目錄
+#   PLAYPILOT_INSTALL_SOURCE     發佈來源（由 get-playpilot.sh 傳入），記錄於 install-info 供 playpilot update 沿用
 set -euo pipefail
 
 PKG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,6 +29,8 @@ INSTALL_ROOT="${PLAYPILOT_INSTALL_DIR:-$HOME/.local/share/playpilot}"
 BIN_DIR="${PLAYPILOT_BIN_DIR:-$HOME/.local/bin}"
 while [ "$INSTALL_ROOT" != "/" ] && [[ "$INSTALL_ROOT" == */ ]]; do INSTALL_ROOT="${INSTALL_ROOT%/}"; done
 while [ "$BIN_DIR" != "/" ] && [[ "$BIN_DIR" == */ ]]; do BIN_DIR="${BIN_DIR%/}"; done
+# 安裝資訊（來源、版本型態、指令目錄），供 playpilot update / uninstall 沿用
+INSTALL_INFO_FILE="install-info"
 SKILL_TARGETS=("$HOME/.claude/skills")
 [ -d "$HOME/.gemini" ] && SKILL_TARGETS+=("$HOME/.gemini/skills")
 
@@ -77,6 +80,32 @@ shell_rc_file() {
   esac
 }
 
+PATH_MARKER="# PlayPilot"
+# 以 $HOME 表示家目錄（不用 ~：雙引號內的 ~ 不會展開，照抄會失效）
+path_export_line() {
+  local home_var='$HOME'
+  echo "export PATH=\"${BIN_DIR/#"$HOME"/$home_var}:\$PATH\""
+}
+
+# 移除安裝時寫入的「# PlayPilot」與緊接的 export 行，其他內容不動
+remove_path_line() {
+  local rc line tmp
+  rc="$(shell_rc_file)"
+  [ -n "$rc" ] && [ -f "$rc" ] || return 0
+  line="$(path_export_line)"
+  grep -qxF "$line" "$rc" || return 0
+  tmp="$(mktemp "${rc}.playpilot.XXXXXX")"
+  MARKER="$PATH_MARKER" LINE="$line" awk '
+    pending { pending = 0; if ($0 == ENVIRON["LINE"]) next; print held }
+    $0 == ENVIRON["MARKER"] { pending = 1; held = $0; next }
+    { print }
+    END { if (pending) print held }
+  ' "$rc" > "$tmp"
+  cat "$tmp" > "$rc"
+  rm -f "$tmp"
+  echo "    已從 $rc 移除 PATH 設定"
+}
+
 ensure_path() {
   case ":$PATH:" in
     *":$BIN_DIR:"*)
@@ -84,10 +113,9 @@ ensure_path() {
       return
       ;;
   esac
-  local rc line marker="# PlayPilot" home_var='$HOME'
+  local rc line marker="$PATH_MARKER"
   rc="$(shell_rc_file)"
-  # 以 $HOME 表示家目錄（不用 ~：雙引號內的 ~ 不會展開，照抄會失效）
-  line="export PATH=\"${BIN_DIR/#"$HOME"/$home_var}:\$PATH\""
+  line="$(path_export_line)"
   if [ -z "$rc" ]; then
     summary warn "$BIN_DIR 不在 PATH 中，請自行加入 shell 設定（fish: fish_add_path $BIN_DIR）"
     return
@@ -174,6 +202,15 @@ print_summary() {
   echo "    移除：${INSTALL_ROOT//"$HOME"/$tilde}/current/install.sh --uninstall"
 }
 
+# 來源由 get-playpilot.sh 以 PLAYPILOT_INSTALL_SOURCE 傳入；手動安裝時沿用上次記錄的來源
+write_install_info() {
+  local variant="$1" info="$INSTALL_ROOT/$INSTALL_INFO_FILE" source="${PLAYPILOT_INSTALL_SOURCE:-}"
+  if [ -z "$source" ] && [ -f "$info" ]; then
+    source="$(grep '^source=' "$info" | head -1 | cut -d= -f2-)"
+  fi
+  printf 'source=%s\nvariant=%s\nbin_dir=%s\n' "$source" "$variant" "$BIN_DIR" > "$info"
+}
+
 read_info() {
   grep "^$1=" "$PKG_DIR/BUILD_INFO" 2>/dev/null | head -1 | cut -d= -f2-
 }
@@ -205,7 +242,8 @@ uninstall() {
       remove_link_if_ours "$target/$skill"
     done
   done
-  rm -rf "$INSTALL_ROOT/versions" "$INSTALL_ROOT/current"
+  remove_path_line
+  rm -rf "$INSTALL_ROOT/versions" "$INSTALL_ROOT/current" "$INSTALL_ROOT/$INSTALL_INFO_FILE"
   rmdir "$INSTALL_ROOT" 2>/dev/null || true
   echo "    已刪除: $INSTALL_ROOT（versions / current）"
   echo "    狀態與登入態保留於 ${PLAYPILOT_HOME:-$HOME/.playpilot}，不需要可自行刪除"
@@ -291,6 +329,7 @@ install() {
     ln -sfn "$INSTALL_ROOT/current/bin/playpilot" "$BIN_DIR/$cmd"
   done
   summary ok "指令：$BIN_DIR/playpilot、$BIN_DIR/pp（PlayPilot ${version}）"
+  write_install_info "$variant"
 
   if [ "${PLAYPILOT_SKIP_SKILL_LINK:-0}" != "1" ]; then
     local linked=()
