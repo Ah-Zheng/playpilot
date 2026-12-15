@@ -129,7 +129,7 @@ main() {
         if [ -f "${BASH_SOURCE[0]:-}" ]; then
           sed -n '2,23p' "${BASH_SOURCE[0]}"
         else
-          echo "請參考 README 的「一鍵安裝」"
+          echo "請參考 docs/installation.md 的「一鍵安裝」"
         fi
         exit 0
         ;;
