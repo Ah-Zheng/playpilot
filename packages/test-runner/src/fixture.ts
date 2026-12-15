@@ -4,6 +4,7 @@ import { test as base, expect, type Locator } from '@playwright/test';
 import {
   assertScreenshotOutputAllowed,
   assertTestTargetAllowed,
+  attachBeaconCapture,
   attachNavGuard,
   attachQueueBinding,
   EventCollector,
@@ -129,6 +130,7 @@ export const test = base.extend<
   pilot: async ({ context, page }, use) => {
     const collector = new EventCollector();
     collector.attach(page);
+    await attachBeaconCapture(context, collector, page);
 
     const watchedQueues = new Set<string>();
     let bindingAttached = false;
@@ -396,9 +398,11 @@ export const test = base.extend<
 
 export { expect };
 export type {
+  BeaconTransport,
   ConsoleEntry,
   ConsoleFilterLevel,
   Ga4EventEntry,
+  Ga4Source,
   InterceptConfig,
   InterceptedKind,
   InterceptedNavEntry,

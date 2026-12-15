@@ -1,3 +1,4 @@
+export * from './beaconHook.js';
 export * from './browserResolve.js';
 export * from './collector.js';
 export * from './cursor.js';

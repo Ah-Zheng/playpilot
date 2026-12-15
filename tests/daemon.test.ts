@@ -431,6 +431,71 @@ describe('PlayPilot daemon integration', () => {
       eventName: 'begin_checkout',
       params: { currency: 'TWD', value: 990 },
     });
+    // 網路層與頁面內攔截都看到同一筆請求時只保留一筆，並標記來源
+    expect(ga4Events[0]?.source).toMatch(/^(both|network|inpage)$/);
+  }, 30_000);
+
+  it('recovers GA4 sendBeacon events fired on pagehide across same-origin full-page navigation', async () => {
+    testServer = http.createServer((req, res) => {
+      if (req.url?.startsWith('/g/collect')) {
+        req.resume();
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if (req.url === '/landing') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<!doctype html><html><body><h1>Landing</h1></body></html>');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html>
+        <html>
+          <body>
+            <button id="claim">Claim</button>
+            <script>
+              const params = new URLSearchParams(location.search);
+              window.addEventListener('pagehide', () => {
+                // 模擬 gtag 批次送出：事件名稱只在 body，URL 沒有 en
+                navigator.sendBeacon(
+                  '/g/collect?v=2&tid=G-UNLOAD&run=' + params.get('run'),
+                  'en=member_center&ep.action=claim\\nen=page_exit&epn.step=2',
+                );
+              });
+              document.getElementById('claim').addEventListener('click', () => {
+                window.location.href = params.get('to');
+              });
+            </script>
+          </body>
+        </html>`);
+    });
+
+    const port = await new Promise<number>((resolve) => {
+      testServer!.listen(0, '127.0.0.1', () => {
+        const addr = testServer!.address();
+        resolve(typeof addr === 'object' && addr ? addr.port : 0);
+      });
+    });
+
+    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+
+    // 同源整頁跳轉：卸載時送出的請求 Playwright 網路層看不到，由頁面內 sessionStorage 暫存於下一頁補回
+    const sameTo = encodeURIComponent(`http://127.0.0.1:${port}/landing`);
+    await sendCommand<OpenData>({ action: 'open', url: `http://127.0.0.1:${port}/?run=same&to=${sameTo}` });
+    await sendCommand({ action: 'click', target: '#claim' });
+    await sendCommand({ action: 'wait', text: 'Landing' });
+
+    const recovered = await sendCommand<Ga4EventEntry[]>({ action: 'ga4', waitFor: 2, timeoutMs: 5_000 });
+    expect(recovered.map((e) => e.eventName)).toEqual(['member_center', 'page_exit']);
+    expect(recovered[0]).toMatchObject({
+      measurementId: 'G-UNLOAD',
+      params: { action: 'claim' },
+      transport: 'beacon',
+    });
+    expect(recovered.every((e) => e.source === 'inpage' || e.source === 'both')).toBe(true);
+    // 即時 binding 與 sessionStorage 補送會重複送達，不可重複計數
+    await new Promise((r) => setTimeout(r, 500));
+    expect(await sendCommand<Ga4EventEntry[]>({ action: 'ga4' })).toHaveLength(2);
   }, 30_000);
 
   it('intercepts navigation redirects and popups without reporting false network errors', async () => {

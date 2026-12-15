@@ -1,9 +1,11 @@
 import type { ConsoleMessage, Page, Request, Response } from 'playwright';
 import { matchesUrlPattern } from './paths.js';
 import type {
+  BeaconTransport,
   ConsoleEntry,
   ConsoleFilterLevel,
   Ga4EventEntry,
+  Ga4Source,
   InterceptedKind,
   InterceptedNavEntry,
   NetworkEntry,
@@ -153,6 +155,59 @@ function mapConsoleLevel(type: string): ConsoleEntry['level'] {
   }
 }
 
+/**
+ * 同一筆 GA4 請求在網路層與頁面內兩來源間的配對時間窗。
+ * 頁面內暫存要等下一個同源文件載入才補送，故時間窗需涵蓋一般操作間隔。
+ */
+const GA4_HIT_MATCH_WINDOW_MS = 5 * 60_000;
+const MAX_SEEN_INPAGE_IDS = 2000;
+
+type Ga4HitSource = Exclude<Ga4Source, 'both'>;
+
+export interface Ga4HitInput {
+  url: string;
+  body?: string | null;
+  source: Ga4HitSource;
+  transport?: BeaconTransport;
+  timestamp?: string;
+  /** 頁面內來源的唯一 id（即時回報與 sessionStorage 補送會重複送達） */
+  id?: string;
+}
+
+interface PendingGa4Hit {
+  source: Ga4HitSource;
+  atMs: number;
+  matched: boolean;
+  body: string | null;
+  entries: Ga4EventEntry[];
+}
+
+/** 判斷是否為 GA4 /g/collect 請求 URL */
+export function isGa4CollectUrl(urlStr: string): boolean {
+  try {
+    const pathname = new URL(urlStr).pathname;
+    return pathname === '/g/collect' || pathname.endsWith('/g/collect');
+  } catch {
+    return false;
+  }
+}
+
+/** 將 Playwright resourceType 對應為 GA4 送出方式 */
+function resourceTypeToTransport(resourceType: string): BeaconTransport | undefined {
+  switch (resourceType) {
+    case 'ping':
+      return 'beacon';
+    case 'fetch':
+      return 'fetch';
+    case 'xhr':
+      return 'xhr';
+    case 'image':
+      return 'image';
+    default:
+      return undefined;
+  }
+}
+
 interface SequencedNetworkEntry {
   seq: number;
   entry: NetworkEntry;
@@ -173,6 +228,13 @@ export class EventCollector {
   private networkSeq = 0;
   private queueEvents: QueueEventEntry[] = [];
   private ga4Events: Ga4EventEntry[] = [];
+  /**
+   * 等待另一來源配對的 GA4 請求（依 url 分組，逾時窗後清除）。
+   * 刻意不隨 clear 清空：清空後才抵達的另一來源副本仍會被配對吸收，不會以重複事件重新出現。
+   */
+  private readonly pendingGa4Hits = new Map<string, PendingGa4Hit[]>();
+  /** 已收錄的頁面內 id（即時回報與 sessionStorage 補送去重） */
+  private readonly seenInpageIds = new Set<string>();
   private interceptedNavs: InterceptedNavEntry[] = [];
   private currentAction: string | undefined;
   private manualMark: string | undefined;
@@ -235,12 +297,11 @@ export class EventCollector {
       }
       this.requestMeta.set(req, meta);
 
-      const parsed = parseGa4CollectRequest(req.url(), req.postData());
-      if (parsed.length > 0) {
-        const timestamp = meta.startedAtIso;
-        for (const item of parsed) {
-          this.pushGa4Event({ timestamp, ...item });
-        }
+      if (isGa4CollectUrl(req.url())) {
+        const hit: Ga4HitInput = { url: req.url(), body: req.postData(), source: 'network', timestamp: meta.startedAtIso };
+        const transport = resourceTypeToTransport(req.resourceType());
+        if (transport !== undefined) hit.transport = transport;
+        this.ingestGa4Hit(hit);
       }
     });
 
@@ -320,6 +381,92 @@ export class EventCollector {
     this.ga4Events.push(entry);
     if (this.ga4Events.length > MAX_ENTRIES) {
       this.ga4Events.shift();
+    }
+  }
+
+  /**
+   * 收錄一筆 GA4 /g/collect 請求（可能含多個批次事件）。
+   * - 同一筆請求若已由另一來源（network / inpage）收錄，標記為 source=both，不重複新增。
+   * - 若先抵達的來源解析不出事件（例如 Blob body 頁面內讀不到），由後抵達來源的事件補上。
+   * 回傳本次新增的事件數。
+   */
+  ingestGa4Hit(hit: Ga4HitInput): number {
+    if (!isGa4CollectUrl(hit.url)) return 0;
+    if (hit.id !== undefined) {
+      if (this.seenInpageIds.has(hit.id)) return 0;
+      this.seenInpageIds.add(hit.id);
+      if (this.seenInpageIds.size > MAX_SEEN_INPAGE_IDS) {
+        const oldest = this.seenInpageIds.values().next().value;
+        if (oldest !== undefined) this.seenInpageIds.delete(oldest);
+      }
+    }
+
+    const body = hit.body !== undefined && hit.body !== null && hit.body.length > 0 ? hit.body : null;
+    const parsed = parseGa4CollectRequest(hit.url, body);
+    const nowMs = Date.now();
+    const timestamp = hit.timestamp ?? new Date(nowMs).toISOString();
+    this.prunePendingGa4Hits(nowMs);
+
+    const pending = this.pendingGa4Hits.get(hit.url) ?? [];
+    const counterpart = pending.find(
+      (record) =>
+        !record.matched &&
+        record.source !== hit.source &&
+        (record.body === body || record.body === null || body === null),
+    );
+
+    if (counterpart) {
+      counterpart.matched = true;
+      if (counterpart.entries.length > 0) {
+        for (const entry of counterpart.entries) {
+          entry.source = 'both';
+          if (entry.transport === undefined && hit.transport !== undefined) {
+            entry.transport = hit.transport;
+          }
+        }
+        return 0;
+      }
+      // 另一來源沒有可解析的事件（body 讀不到）：由本來源的事件補上
+      if (parsed.length === 0) {
+        return 0;
+      }
+      const entries = this.buildGa4Entries(parsed, timestamp, 'both', hit.transport);
+      counterpart.entries = entries;
+      for (const entry of entries) this.pushGa4Event(entry);
+      return entries.length;
+    }
+
+    const record: PendingGa4Hit = { source: hit.source, atMs: nowMs, matched: false, body, entries: [] };
+    if (parsed.length > 0) {
+      record.entries = this.buildGa4Entries(parsed, timestamp, hit.source, hit.transport);
+      for (const entry of record.entries) this.pushGa4Event(entry);
+    }
+    pending.push(record);
+    this.pendingGa4Hits.set(hit.url, pending);
+    return record.entries.length;
+  }
+
+  private buildGa4Entries(
+    parsed: Omit<Ga4EventEntry, 'timestamp'>[],
+    timestamp: string,
+    source: Ga4Source,
+    transport: BeaconTransport | undefined,
+  ): Ga4EventEntry[] {
+    return parsed.map((item) => {
+      const entry: Ga4EventEntry = { timestamp, ...item, source };
+      if (transport !== undefined) entry.transport = transport;
+      return entry;
+    });
+  }
+
+  private prunePendingGa4Hits(nowMs: number): void {
+    for (const [key, records] of this.pendingGa4Hits) {
+      const alive = records.filter((record) => nowMs - record.atMs <= GA4_HIT_MATCH_WINDOW_MS);
+      if (alive.length === 0) {
+        this.pendingGa4Hits.delete(key);
+      } else if (alive.length !== records.length) {
+        this.pendingGa4Hits.set(key, alive);
+      }
     }
   }
 

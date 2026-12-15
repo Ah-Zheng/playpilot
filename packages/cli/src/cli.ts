@@ -847,7 +847,7 @@ eventsCmd
 
 program
   .command('ga4')
-  .description('查看並解析 GA4 /g/collect 網路請求事件')
+  .description('查看並解析 GA4 /g/collect 事件（網路層＋頁面內攔截；同網域整頁跳轉前卸載送出的事件也會補回）')
   .option('--event <name>', '只顯示指定事件名稱（en 參數）')
   .option('--wait-for <n>', '等待符合條件的 GA4 事件達到至少 N 筆（適用於批次延遲送出）')
   .option('--timeout <ms>', '搭配 --wait-for 的最長等待毫秒數', '15000')
@@ -900,7 +900,8 @@ program
         } else {
           for (const e of entries) {
             const tid = e.measurementId ? ` [${e.measurementId}]` : '';
-            process.stdout.write(`[GA4${tid}] ${e.eventName} ${JSON.stringify(e.params)}\n`);
+            const via = e.source ? ` (${e.source}${e.transport ? `/${e.transport}` : ''})` : '';
+            process.stdout.write(`[GA4${tid}] ${e.eventName} ${JSON.stringify(e.params)}${via}\n`);
           }
         }
       } catch (err) {

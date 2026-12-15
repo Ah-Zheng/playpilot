@@ -65,6 +65,17 @@ export interface QueuePushMessage {
   payload: unknown;
 }
 
+/** 頁面送出 GA4 請求的方式 */
+export type BeaconTransport = 'beacon' | 'fetch' | 'xhr' | 'image';
+
+/**
+ * GA4 事件的觀測來源：
+ * - network：只在瀏覽器網路層看到（頁面內攔截未命中，例如 Service Worker 送出）
+ * - inpage：只在頁面內攔截看到
+ * - both：兩邊都看到，最可信
+ */
+export type Ga4Source = 'network' | 'inpage' | 'both';
+
 export interface Ga4EventEntry {
   timestamp: string;
   url: string;
@@ -72,6 +83,18 @@ export interface Ga4EventEntry {
   eventName: string;
   pageLocation?: string;
   params: Record<string, string | number>;
+  source?: Ga4Source;
+  transport?: BeaconTransport;
+}
+
+/** 頁面內攔截經 binding 回傳、已驗證的訊息 */
+export interface InpageBeaconMessage {
+  /** 頁面端產生的唯一 id，用於即時回報與 sessionStorage 補送間去重 */
+  id: string;
+  transport: BeaconTransport;
+  url: string;
+  body: string | null;
+  pageUrl?: string;
 }
 
 export type PopupInterceptMode = 'off' | 'block' | 'allow';

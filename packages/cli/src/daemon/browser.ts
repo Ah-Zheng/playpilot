@@ -15,6 +15,7 @@ import {
   assertScreenshotOutputAllowed,
   assertUploadPathAllowed,
   attachNavGuard,
+  attachBeaconCapture,
   attachQueueBinding,
   buildDefaultScreenshotPath,
   CLEAR_TARGETS,
@@ -135,6 +136,7 @@ export class BrowserSession {
     this.context = await this.browser.newContext(contextOptions);
     await installContextSecurityGuards(this.context, this.securityPolicy);
     await attachQueueBinding(this.context, this.collector, this.watchedQueues);
+    await attachBeaconCapture(this.context, this.collector);
     for (const queueName of this.watchedQueues) {
       await this.context.addInitScript(installQueueHookInPage, queueName);
     }

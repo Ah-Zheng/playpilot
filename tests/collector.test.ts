@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseSafeBeaconMessage } from '../packages/shared/src/beaconHook.js';
 import {
   EventCollector,
   extractQueueEventName,
@@ -110,6 +111,127 @@ describe('EventCollector', () => {
       eventName: 'begin_checkout',
       params: { currency: 'TWD', value: 500 },
     });
+  });
+
+  describe('ingestGa4Hit（網路層與頁面內雙來源去重）', () => {
+    const URL_BASE = 'https://analytics.example.test/g/collect?v=2&tid=G-DEMO123';
+    const BODY = 'en=add_to_cart&epn.qty=2\nen=begin_checkout&epn.value=500';
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('records inpage-only hits that the network layer missed', () => {
+      const collector = new EventCollector();
+      expect(collector.ingestGa4Hit({ url: URL_BASE, body: BODY, source: 'inpage', transport: 'beacon' })).toBe(2);
+      expect(collector.getGa4Events().map((e) => [e.eventName, e.source, e.transport])).toEqual([
+        ['add_to_cart', 'inpage', 'beacon'],
+        ['begin_checkout', 'inpage', 'beacon'],
+      ]);
+    });
+
+    it('merges the same hit from both sources into source=both regardless of arrival order', () => {
+      for (const [first, second] of [
+        ['network', 'inpage'],
+        ['inpage', 'network'],
+      ] as const) {
+        const collector = new EventCollector();
+        collector.ingestGa4Hit({ url: URL_BASE, body: BODY, source: first });
+        expect(collector.ingestGa4Hit({ url: URL_BASE, body: BODY, source: second, transport: 'fetch' })).toBe(0);
+        const events = collector.getGa4Events();
+        expect(events).toHaveLength(2);
+        expect(events.every((e) => e.source === 'both' && e.transport === 'fetch')).toBe(true);
+      }
+    });
+
+    it('treats null and empty bodies as the same hit', () => {
+      const collector = new EventCollector();
+      const url = `${URL_BASE}&en=page_view`;
+      collector.ingestGa4Hit({ url, body: null, source: 'network' });
+      collector.ingestGa4Hit({ url, source: 'inpage' });
+      expect(collector.getGa4Events()).toHaveLength(1);
+      expect(collector.getGa4Events()[0]?.source).toBe('both');
+    });
+
+    it('keeps genuinely repeated hits from the same source as separate events', () => {
+      const collector = new EventCollector();
+      const url = `${URL_BASE}&en=click`;
+      collector.ingestGa4Hit({ url, source: 'inpage' });
+      collector.ingestGa4Hit({ url, source: 'inpage' });
+      collector.ingestGa4Hit({ url, source: 'network' });
+      expect(collector.getGa4Events().map((e) => e.source)).toEqual(['both', 'inpage']);
+    });
+
+    it('absorbs a late counterpart after clear instead of re-adding a duplicate', () => {
+      const collector = new EventCollector();
+      const url = `${URL_BASE}&en=purchase`;
+      collector.ingestGa4Hit({ url, source: 'inpage' });
+      collector.clearGa4Events();
+      expect(collector.ingestGa4Hit({ url, source: 'network' })).toBe(0);
+      expect(collector.getGa4Events()).toHaveLength(0);
+    });
+
+    it('stops matching once the counterpart window has expired', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      const collector = new EventCollector();
+      const url = `${URL_BASE}&en=late`;
+      collector.ingestGa4Hit({ url, source: 'inpage' });
+      vi.setSystemTime(new Date('2026-01-01T00:06:00.000Z'));
+      expect(collector.ingestGa4Hit({ url, source: 'network' })).toBe(1);
+      expect(collector.getGa4Events().map((e) => e.source)).toEqual(['inpage', 'network']);
+    });
+
+    it('ignores non-GA4 URLs', () => {
+      const collector = new EventCollector();
+      expect(collector.ingestGa4Hit({ url: 'https://example.test/api', source: 'inpage' })).toBe(0);
+      expect(collector.ingestGa4Hit({ url: 'https://example.test/api', source: 'network' })).toBe(0);
+      expect(collector.getGa4Events()).toHaveLength(0);
+    });
+
+    it('deduplicates inpage messages by id (live binding + sessionStorage replay)', () => {
+      const collector = new EventCollector();
+      expect(collector.ingestGa4Hit({ url: URL_BASE, body: BODY, source: 'inpage', id: 'a-1' })).toBe(2);
+      expect(collector.ingestGa4Hit({ url: URL_BASE, body: BODY, source: 'inpage', id: 'a-1' })).toBe(0);
+      expect(collector.getGa4Events()).toHaveLength(2);
+    });
+
+    it('fills events from the later source when the first one had no readable body', () => {
+      const collector = new EventCollector();
+      expect(collector.ingestGa4Hit({ url: URL_BASE, body: null, source: 'inpage', id: 'blob' })).toBe(0);
+      expect(collector.ingestGa4Hit({ url: URL_BASE, body: BODY, source: 'network', transport: 'beacon' })).toBe(2);
+      expect(collector.getGa4Events().map((e) => [e.eventName, e.source, e.transport])).toEqual([
+        ['add_to_cart', 'both', 'beacon'],
+        ['begin_checkout', 'both', 'beacon'],
+      ]);
+    });
+  });
+
+  it('validates untrusted inpage beacon messages', () => {
+    const ok = parseSafeBeaconMessage({
+      id: 'abc-1',
+      transport: 'beacon',
+      url: 'https://analytics.example.test/g/collect?en=x',
+      body: 'en=y',
+      pageUrl: 'https://shop.test/',
+    });
+    expect(ok).toEqual({
+      id: 'abc-1',
+      transport: 'beacon',
+      url: 'https://analytics.example.test/g/collect?en=x',
+      body: 'en=y',
+      pageUrl: 'https://shop.test/',
+    });
+    const base = { id: 'i', transport: 'fetch', url: 'https://a.test/g/collect' };
+    expect(parseSafeBeaconMessage(base)?.body).toBeNull();
+    expect(parseSafeBeaconMessage(null)).toBeNull();
+    expect(parseSafeBeaconMessage(['beacon'])).toBeNull();
+    expect(parseSafeBeaconMessage({ ...base, id: undefined })).toBeNull();
+    expect(parseSafeBeaconMessage({ ...base, id: 'x'.repeat(65) })).toBeNull();
+    expect(parseSafeBeaconMessage({ ...base, transport: 'websocket' })).toBeNull();
+    expect(parseSafeBeaconMessage({ ...base, url: 'javascript:alert(1)' })).toBeNull();
+    expect(parseSafeBeaconMessage({ ...base, body: { a: 1 } })).toBeNull();
+    expect(parseSafeBeaconMessage({ ...base, body: 'x'.repeat(70 * 1024) })).toBeNull();
   });
 
   it('evaluates navigation intercept rules and filters intercepted entries', () => {

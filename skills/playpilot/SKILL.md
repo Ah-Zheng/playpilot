@@ -59,6 +59,7 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
      playpilot ga4 --event <event-name> --json
      playpilot ga4 --event <event-name> --wait-for 1 --timeout 10000 --json
      ```
+     每筆事件帶 `source`（`both`／`network`／`inpage`）與 `transport`（`beacon`／`fetch`／`xhr`／`image`）。頁面卸載（整頁跳轉、`pagehide`）時發出的 `sendBeacon`／`fetch(keepalive)`，Playwright 網路層完全看不到：同網域跳轉會由頁面內暫存於下一頁補回；**跨網域跳轉前送出的事件目前無法觀測，`ga4`／`network` 收不到不代表事件遺失**，需改用瀏覽器 DevTools 或伺服器端紀錄確認。
    - 只清空已收集紀錄不輸出（對應 `pilot.clear()`，可指定 `events`、`ga4`、`console`、`network`、`intercepted` 或省略清空全部）：
      ```bash
      playpilot clear events ga4

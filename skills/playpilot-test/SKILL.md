@@ -48,7 +48,7 @@ test('商品頁點擊結帳驗證埋點與跳轉', async ({ page, pilot }) => {
 |---|---|
 | `await pilot.watch(name \| names[])` | 監聽指定 `window.<name>` 全域陣列的 `push` 呼叫（建議於 `page.goto` 前呼叫） |
 | `pilot.events(eventName \| { queue?, event? })` | 回傳 `QueueEventEntry[]`：`{ timestamp, queue, url, eventName?, payload }`（`payload` 為該次 `push` 的原始物件或陣列） |
-| `pilot.ga4(eventName?)` | 回傳 `Ga4EventEntry[]`：`{ timestamp, url, measurementId?, eventName, pageLocation?, params }`（`params` 為解析後的 `ep.*` / `epn.*` 鍵值對） |
+| `pilot.ga4(eventName?)` | 回傳 `Ga4EventEntry[]`：`{ timestamp, url, measurementId?, eventName, pageLocation?, params, source?, transport? }`（`params` 為解析後的 `ep.*` / `epn.*` 鍵值對；`source` 為 `both`／`network`／`inpage`，同一筆請求不會重複計數；同網域整頁跳轉時於 `pagehide` 送出的事件會在下一頁載入後補回；**跨網域整頁跳轉前送出的事件無法觀測，收不到不代表遺失**） |
 | `await pilot.waitForGa4(eventName?, { count?, timeout? })` | 等待指定 GA4 事件達到目標筆數（預設 `count=1`、`timeout=10000`ms），避免為批次送出寫死 `waitForTimeout` |
 | `await pilot.intercept({ navigation?, popup? })` | 攔截頁面跳轉（`off` / `all` / `external` / 子字串 / `/regex/`）與新分頁（`off` / `block` / `allow`） |
 | `pilot.intercepted(kind?)` / `pilot.interceptedUrls(kind?)` | 回傳 `InterceptedNavEntry[]`（`{ timestamp, kind, fromUrl, targetUrl, blocked }`）或 `targetUrl` 字串陣列 |

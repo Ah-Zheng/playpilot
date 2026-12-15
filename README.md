@@ -199,7 +199,7 @@ playpilot mark "套用優惠券"      # 手動標記操作步驟（用於為後�
 # console / network / check 預設合併重複項、截短訊息與 URL、只列最近 20 組；--limit 0 取消上限，--full 看完整內容
 playpilot events watch <name>    # 監聽指定 window.<name> 全域事件陣列（跳轉亦保留）
 playpilot events --event <ev>    # 查詢已收集的全域事件（支援 --queue / --clear）
-playpilot ga4 --event <ev>       # 查看並解析 GA4 /g/collect 請求事件（--json 預設省 url，加 --full 保留）
+playpilot ga4 --event <ev>       # 查看並解析 GA4 /g/collect 事件（網路層＋頁面內攔截；整頁跳轉前於 pagehide 送出的事件，同網域跳轉可於下一頁補回，跨網域目前無法觀測；--json 預設省 url，加 --full 保留）
 playpilot ga4 --event <ev> --wait-for 1 --timeout 10000  # 等待批次延遲送出的 GA4 事件達標
 playpilot clear [events|ga4|console|network|intercepted] # 只清空已收集紀錄不輸出（省略清空全部）
 playpilot intercept set --navigation all --popup block  # 攔截跳轉與新分頁
