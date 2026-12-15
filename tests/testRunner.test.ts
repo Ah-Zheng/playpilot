@@ -237,6 +237,51 @@ test('未使用 pilot 時仍應攔截非白名單網域', async ({ page }) => {
     expect(guardReport.passed).toBe(1);
   }, 30_000);
 
+  it('writes per-worker NetLog with --netlog and parses it via playpilot netlog --file', async () => {
+    baseUrl = await startFixtureServer();
+    const specPath = path.join(vaultDir, 'netlog.spec.ts');
+    await fs.writeFile(
+      specPath,
+      `import { test, expect } from '@playpilot/test';
+
+test('送出 GA4 請求', async ({ page, pilot }) => {
+  await page.goto('${baseUrl}/checkout');
+  await page.click('#buy-btn');
+  await pilot.waitForGa4('begin_checkout');
+});
+`,
+      'utf8',
+    );
+
+    const res = await runCli(['test', specPath, '--json', '--netlog'], { PLAYPILOT_HOME: stateDir });
+    expect(res.code, `stderr: ${res.stderr}\nstdout: ${res.stdout}`).toBe(0);
+    // stdout 仍是純 JSON 報告，NetLog 路徑只出現在 stderr
+    expect((JSON.parse(res.stdout.trim()) as { ok: boolean }).ok).toBe(true);
+    const match = /NetLog: (\S+)/.exec(res.stderr);
+    expect(match, res.stderr).not.toBeNull();
+    const netlogDir = match![1]!;
+    expect(path.dirname(netlogDir)).toBe(path.join(stateDir, 'netlog'));
+    const files = (await fs.readdir(netlogDir)).filter((f) => f.endsWith('.json'));
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files) {
+      expect((await fs.stat(path.join(netlogDir, f))).mode & 0o777).toBe(0o600);
+    }
+
+    const parsed = await runCli(['netlog', '--file', netlogDir, '--filter', 'g/collect', '--json'], {
+      PLAYPILOT_HOME: stateDir,
+    });
+    expect(parsed.code, parsed.stderr).toBe(0);
+    const hits = JSON.parse(parsed.stdout) as Array<{ url: string; status?: number; method?: string }>;
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({ method: 'GET', status: 204 });
+    expect(hits[0]?.url).toContain('en=begin_checkout');
+
+    // NetLog 目錄外的檔案不可透過 --file 讀取
+    const outside = await runCli(['netlog', '--file', specPath], { PLAYPILOT_HOME: stateDir });
+    expect(outside.code).not.toBe(0);
+    expect(outside.stderr).toContain('只允許讀取 NetLog 目錄');
+  }, 60_000);
+
   it('supports --mobile, --locale, and pilot.waitForGa4() in pp test', async () => {
     baseUrl = await startFixtureServer();
     const specPath = path.join(vaultDir, 'mobile-locale-ga4.spec.ts');

@@ -199,8 +199,10 @@ playpilot mark "套用優惠券"      # 手動標記操作步驟（用於為後�
 # console / network / check 預設合併重複項、截短訊息與 URL、只列最近 20 組；--limit 0 取消上限，--full 看完整內容
 playpilot events watch <name>    # 監聽指定 window.<name> 全域事件陣列（跳轉亦保留）
 playpilot events --event <ev>    # 查詢已收集的全域事件（支援 --queue / --clear）
-playpilot ga4 --event <ev>       # 查看並解析 GA4 /g/collect 事件（網路層＋頁面內攔截；整頁跳轉前於 pagehide 送出的事件，同網域跳轉可於下一頁補回，跨網域目前無法觀測；--json 預設省 url，加 --full 保留）
+playpilot ga4 --event <ev>       # 查看並解析 GA4 /g/collect 事件（網路層＋頁面內攔截；整頁跳轉前於 pagehide 送出的事件，同網域跳轉可於下一頁補回，跨網域請改用 netlog；--json 預設省 url，加 --full 保留）
 playpilot ga4 --event <ev> --wait-for 1 --timeout 10000  # 等待批次延遲送出的 GA4 事件達標
+playpilot start --netlog         # 啟用 Chromium NetLog（~/.playpilot/netlog/，0600；不含 Cookie、憑證與 request body）
+playpilot netlog --filter g/collect  # 解析 NetLog：可看到跨網域整頁跳轉前於 pagehide 送出的請求與狀態碼（支援 --file / --limit / --full / --json）
 playpilot clear [events|ga4|console|network|intercepted] # 只清空已收集紀錄不輸出（省略清空全部）
 playpilot intercept set --navigation all --popup block  # 攔截跳轉與新分頁
 playpilot intercept list         # 查看被攔截的目標 URL 清單
@@ -211,6 +213,7 @@ playpilot intercept off          # 關閉所有攔截
 ```bash
 playpilot test ~/test-vault/checkout.spec.ts --base-url http://localhost:3000
 playpilot test ~/test-vault/project-a/ --auth work --mobile --locale zh-TW --headed --json
+playpilot test ~/test-vault/collect.spec.ts --netlog --json  # 每個 worker 寫一個 NetLog，目錄印在 stderr，用 netlog --file 解析
 playpilot test init ~/test-vault  # 產生極簡 tsconfig.json 提供型別補全（零 node_modules）
 ```
 外部測試知識庫無需安裝 `package.json` 或 `node_modules`，測試檔直接 `import { test, expect } from '@playpilot/test'` 即可使用原生 Playwright Test 斷言與 `{ pilot }` fixture（`watch`、`events`、`ga4`、`waitForGa4`、`intercept`、`interceptedUrls`、`errors`、`clear`、`highlight`、`screenshot`、`click`）。`--headed` 模式預設啟用假游標（`--no-cursor` 可關閉），失敗時自動留存截圖於 `~/.playpilot/test-results/`。

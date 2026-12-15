@@ -26,6 +26,8 @@ export interface StartDaemonOptions {
   mobile?: boolean;
   /** 瀏覽器語系（如 zh-TW、en-US） */
   locale?: string;
+  /** 啟用 Chromium NetLog */
+  netlog?: boolean;
 }
 
 const SANDBOX_ERROR_PATTERNS = [
@@ -111,6 +113,9 @@ export function buildDaemonArgs(serverEntry: string, options: StartDaemonOptions
   }
   if (options.mobile) {
     args.push('--mobile');
+  }
+  if (options.netlog) {
+    args.push('--netlog');
   }
   if (options.locale !== undefined) {
     args.push('--locale', options.locale);

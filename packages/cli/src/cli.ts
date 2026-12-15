@@ -6,9 +6,12 @@ import {
   BROWSER_PREFERENCES,
   buildDefaultScreenshotPath,
   CLEAR_TARGETS,
+  filterNetLogRequests,
   parseBrowserPreference,
   parsePerfPreset,
   PERF_PRESETS,
+  readNetLogFiles,
+  resolveNetLogTargets,
   SCREENSHOT_DIR_ENV_VAR,
   type BrowserPreference,
   type ClearTarget,
@@ -22,6 +25,7 @@ import {
   DEFAULT_SNAPSHOT_LIMIT,
   formatConsoleLines,
   formatGa4JsonEntries,
+  formatNetLogLines,
   formatNetworkLines,
   formatNetworkTimelineLines,
   parseLimit,
@@ -129,6 +133,7 @@ program
   .option('--mobile', '以完整手機裝置模擬啟動（390x844、isMobile、hasTouch、直向）', false)
   .option('--locale <tag>', '指定瀏覽器語系（例如 zh-TW、en-US；未指定時讀取 PLAYPILOT_LOCALE）')
   .option('--no-cursor', 'headed 模式不顯示假游標與點擊波紋')
+  .option('--netlog', '啟用 Chromium NetLog（寫入 ~/.playpilot/netlog/），可觀測頁面卸載時送出的請求', false)
   .option('--json', '以 JSON 格式輸出', false)
   .action(
     async (opts: {
@@ -139,6 +144,7 @@ program
       mobile: boolean;
       locale?: string;
       cursor: boolean;
+      netlog: boolean;
       json: boolean;
     }) => {
     try {
@@ -151,6 +157,7 @@ program
         idleMinutes,
         cursor: opts.cursor,
         mobile: opts.mobile,
+        netlog: opts.netlog,
       };
       if (opts.auth !== undefined) {
         startOpts.authProfile = opts.auth;
@@ -170,6 +177,12 @@ program
         const stateText = started ? '已啟動' : '已在執行中';
         const authText = opts.auth ? `, auth: ${opts.auth}` : '';
         process.stdout.write(`PlayPilot ${stateText} (PID: ${status.pid}, mode: ${mode}${authText})\n`);
+        if (status.netlog) {
+          process.stdout.write(`NetLog: ${status.netlog}\n`);
+        }
+      }
+      if (opts.netlog && !status.netlog) {
+        process.stderr.write('注意：Daemon 已在執行且未啟用 NetLog，請先 playpilot stop 再以 --netlog 啟動\n');
       }
     } catch (err) {
       handleError(err);
@@ -228,6 +241,7 @@ program
             `標題: ${status.title || '(無)'}`,
             `Viewport: ${vp}`,
             `錯誤統計: console errors=${status.consoleErrors}, warnings=${status.consoleWarnings}, network errors=${status.networkErrors}`,
+            ...(status.netlog ? [`NetLog: ${status.netlog}`] : []),
           ].join('\n') + '\n',
         );
       }
@@ -716,6 +730,44 @@ program
   );
 
 program
+  .command('netlog')
+  .description('解析 Chromium NetLog（需以 start --netlog 或 test --netlog 啟用），可看到頁面卸載時送出的 beacon／keepalive')
+  .option('--filter <pattern>', '只顯示 URL 符合子字串或 /regex/ 的請求（例如 g/collect）')
+  .option('--file <path>', '指定 ~/.playpilot/netlog/ 內的檔案或目錄（預設為目前 Daemon 的 NetLog）')
+  .option('--limit <n>', '最多列出最近幾筆（0 表示不限制）', String(DEFAULT_LOG_LIMIT))
+  .option('--full', '輸出完整 URL（含 query string）', false)
+  .option('--json', '以 JSON 格式輸出', false)
+  .action(
+    async (opts: { filter?: string; file?: string; limit: string; full: boolean; json: boolean }) => {
+      try {
+        const limit = parseLimit(opts.limit, DEFAULT_LOG_LIMIT);
+        let files: string[];
+        if (opts.file !== undefined) {
+          files = await resolveNetLogTargets(opts.file);
+        } else {
+          const status = (await isDaemonRunning()) ? await sendCommand<StatusData>({ action: 'status' }) : null;
+          if (!status?.netlog) {
+            throw new Error(
+              '目前 Daemon 未啟用 NetLog：請以 playpilot start --netlog 啟動，或以 --file 指定 ~/.playpilot/netlog/ 內的檔案',
+            );
+          }
+          files = [status.netlog];
+        }
+        const requests = filterNetLogRequests(await readNetLogFiles(files), opts.filter);
+        if (opts.json) {
+          printJson(takeLast(requests, limit));
+        } else if (requests.length === 0) {
+          process.stdout.write('(無符合的 NetLog 請求紀錄)\n');
+        } else {
+          writeLines(formatNetLogLines(requests, { limit, full: opts.full }));
+        }
+      } catch (err) {
+        handleError(err);
+      }
+    },
+  );
+
+program
   .command('mark [label]')
   .description('設定或清除目前的操作步驟標記（用於為後續 API 請求分段）')
   .option('--clear', '清除手動標記，恢復由互動指令自動標記', false)
@@ -1064,6 +1116,7 @@ const testCmd = program
   .option('--grep <pattern>', '只執行標題符合 pattern 的測試')
   .option('--timeout <ms>', '單一測試逾時毫秒數')
   .option('--trace', '失敗時保留 Playwright trace', false)
+  .option('--netlog', '啟用 Chromium NetLog（每個 worker 一個檔案，寫入 ~/.playpilot/netlog/test-<時間>/）', false)
   .option('--json', '以精簡 JSON 格式輸出測試報告', false)
   .action(
     async (
@@ -1080,6 +1133,7 @@ const testCmd = program
         grep?: string;
         timeout?: string;
         trace: boolean;
+        netlog: boolean;
         json: boolean;
       },
     ) => {
@@ -1095,6 +1149,11 @@ const testCmd = program
           trace: opts.trace,
           json: opts.json,
         };
+        if (opts.netlog) {
+          runOpts.netlog = true;
+          // 寫 stderr，避免污染 --json 的 stdout
+          runOpts.onNetLogDir = (dir) => process.stderr.write(`NetLog: ${dir} （可用 playpilot netlog --file 解析）\n`);
+        }
         if (opts.auth !== undefined) runOpts.auth = opts.auth;
         if (opts.baseUrl !== undefined) runOpts.baseUrl = opts.baseUrl;
         if (opts.viewport !== undefined) {

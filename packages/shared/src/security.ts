@@ -75,7 +75,7 @@ const SENSITIVE_WRITE_SYSTEM_PREFIXES = [
   '/usr/sbin',
 ];
 
-const PROTECTED_STATE_SUBDIRS = ['auth', 'perf', 'test-results'];
+const PROTECTED_STATE_SUBDIRS = ['auth', 'perf', 'test-results', 'netlog'];
 const PROTECTED_STATE_FILES = new Set([
   'policy.json',
   'daemon.sock',

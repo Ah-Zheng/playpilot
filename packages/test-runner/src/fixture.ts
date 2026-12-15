@@ -5,6 +5,10 @@ import {
   assertScreenshotOutputAllowed,
   assertTestTargetAllowed,
   attachBeaconCapture,
+  buildNetLogLaunchArg,
+  createNetLogFile,
+  resolveTestNetLogDir,
+  TEST_NETLOG_DIR_ENV_VAR,
   attachNavGuard,
   attachQueueBinding,
   EventCollector,
@@ -111,6 +115,19 @@ export const test = base.extend<
   { pilot: PilotFixture; _securityGuard: void },
   { _securityPolicy: SecurityPolicy }
 >({
+  // pp test --netlog：每個 worker 各寫一個 NetLog 檔（worker 重啟會換新 index，不會覆寫舊檔）
+  launchOptions: [
+    async ({ launchOptions }, use, workerInfo) => {
+      const dir = resolveTestNetLogDir(process.env[TEST_NETLOG_DIR_ENV_VAR]);
+      if (dir === undefined) {
+        await use(launchOptions);
+        return;
+      }
+      const file = await createNetLogFile(`worker-${workerInfo.workerIndex}`, { dir });
+      await use({ ...launchOptions, args: [...(launchOptions.args ?? []), buildNetLogLaunchArg(file)] });
+    },
+    { scope: 'worker' },
+  ],
   _securityPolicy: [
     // eslint-disable-next-line no-empty-pattern
     async ({}, use) => {

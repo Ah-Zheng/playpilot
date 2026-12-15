@@ -31,6 +31,7 @@ import {
   type ViewportData,
   type WatchQueueData,
 } from '../packages/cli/src/protocol.js';
+import { filterNetLogRequests, readNetLogFile, type NetLogRequest } from '../packages/shared/src/netlog.js';
 
 describe('PlayPilot daemon integration', () => {
   let tmpHome = '';
@@ -500,6 +501,67 @@ describe('PlayPilot daemon integration', () => {
     // 即時 binding 與 sessionStorage 補送會重複送達，不可重複計數
     await new Promise((r) => setTimeout(r, 500));
     expect(await sendCommand<Ga4EventEntry[]>({ action: 'ga4' })).toHaveLength(2);
+  }, 30_000);
+
+  it('records cross-origin pagehide beacons in NetLog when started with netlog', async () => {
+    testServer = http.createServer((req, res) => {
+      if (req.url?.startsWith('/g/collect')) {
+        req.resume();
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if (req.url === '/landing') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<!doctype html><html><body><h1>Landing</h1></body></html>');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html>
+        <html>
+          <body>
+            <button id="claim">Claim</button>
+            <script>
+              const params = new URLSearchParams(location.search);
+              window.addEventListener('pagehide', () => {
+                navigator.sendBeacon('/g/collect?v=2&tid=G-NETLOG&en=page_exit', 'en=member_center');
+              });
+              document.getElementById('claim').addEventListener('click', () => {
+                window.location.href = params.get('to');
+              });
+            </script>
+          </body>
+        </html>`);
+    });
+
+    const port = await new Promise<number>((resolve) => {
+      testServer!.listen(0, '127.0.0.1', () => {
+        const addr = testServer!.address();
+        resolve(typeof addr === 'object' && addr ? addr.port : 0);
+      });
+    });
+
+    daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0, netlog: true });
+    const status = await sendCommand<StatusData>({ action: 'status' });
+    expect(status.netlog).toBeTruthy();
+    const netlogPath = status.netlog!;
+    expect(path.dirname(netlogPath)).toBe(path.join(tmpHome, 'netlog'));
+    expect((await fs.stat(netlogPath)).mode & 0o777).toBe(0o600);
+
+    // 跨網域整頁跳轉：Playwright 網路層與頁面內暫存都拿不到，只有 NetLog 看得到
+    const crossTo = encodeURIComponent(`http://localhost:${port}/landing`);
+    await sendCommand<OpenData>({ action: 'open', url: `http://127.0.0.1:${port}/?to=${crossTo}` });
+    await sendCommand({ action: 'click', target: '#claim' });
+    await sendCommand({ action: 'wait', text: 'Landing' });
+
+    let hits: NetLogRequest[] = [];
+    for (let i = 0; i < 30 && !hits.some((h) => h.status === 204); i += 1) {
+      hits = filterNetLogRequests(await readNetLogFile(netlogPath), 'g/collect');
+      if (!hits.some((h) => h.status === 204)) await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({ method: 'POST', status: 204, uploadBytes: 'en=member_center'.length });
+    expect(hits[0]?.url).toContain('tid=G-NETLOG');
   }, 30_000);
 
   it('intercepts navigation redirects and popups without reporting false network errors', async () => {

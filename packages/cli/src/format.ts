@@ -1,3 +1,4 @@
+import { isGa4CollectUrl, parseGa4CollectRequest, type NetLogRequest } from '@playpilot/shared';
 import type { ConsoleEntry, Ga4EventEntry, NetworkEntry } from './protocol.js';
 
 /** console / network / check 文字輸出的預設筆數上限 */
@@ -169,4 +170,43 @@ export function formatGa4JsonEntries(
     return entries;
   }
   return entries.map(({ url: _url, ...rest }) => rest);
+}
+
+/** NetLog 請求的狀態文字：HTTP 狀態碼、網路錯誤或 pending */
+function netLogStatus(req: NetLogRequest): string {
+  if (req.netError) return req.status !== undefined ? `${req.status} ${req.netError}` : req.netError;
+  if (req.status !== undefined) return String(req.status);
+  return req.pending ? 'pending' : '-';
+}
+
+/** GA4 /g/collect 請求附上 tid 與 URL 中的事件名稱（body 內的批次事件 NetLog 不記錄） */
+function netLogGa4Hint(url: string): string {
+  if (!isGa4CollectUrl(url)) return '';
+  let tid: string | null = null;
+  try {
+    tid = new URL(url).searchParams.get('tid');
+  } catch {
+    return '';
+  }
+  const names = parseGa4CollectRequest(url, null).map((e) => e.eventName);
+  const tidText = tid ? ` ${tid}` : '';
+  return ` [GA4${tidText}${names.length > 0 ? ` en=${names.join(',')}` : ''}]`;
+}
+
+/**
+ * 格式化 NetLog 請求：依時間順序逐筆列出（不合併），顯示時間、方法、狀態、URL 與上傳大小。
+ * 非 --full 時省略 query string，但 GA4 請求另外標示 tid 與事件名稱。
+ */
+export function formatNetLogLines(requests: NetLogRequest[], options: LogFormatOptions): string[] {
+  const shown = takeLast(requests, options.limit);
+  const lines = shown.map((req) => {
+    const time = req.timestamp ? `${req.timestamp.slice(11, 23)} ` : '';
+    const url = options.full ? req.url : shortenUrl(req.url, LOG_URL_MAX);
+    const redirect = req.redirectedTo
+      ? ` -> ${options.full ? req.redirectedTo : shortenUrl(req.redirectedTo, LOG_URL_MAX)}`
+      : '';
+    const upload = req.uploadBytes !== undefined ? ` (${req.uploadBytes}B)` : '';
+    return `${time}[${netLogStatus(req)}] ${req.method ?? '?'} ${url}${redirect}${upload}${netLogGa4Hint(req.url)}`;
+  });
+  return withOmittedNote(lines, requests.length - shown.length);
 }

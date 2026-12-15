@@ -59,7 +59,13 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
      playpilot ga4 --event <event-name> --json
      playpilot ga4 --event <event-name> --wait-for 1 --timeout 10000 --json
      ```
-     每筆事件帶 `source`（`both`／`network`／`inpage`）與 `transport`（`beacon`／`fetch`／`xhr`／`image`）。頁面卸載（整頁跳轉、`pagehide`）時發出的 `sendBeacon`／`fetch(keepalive)`，Playwright 網路層完全看不到：同網域跳轉會由頁面內暫存於下一頁補回；**跨網域跳轉前送出的事件目前無法觀測，`ga4`／`network` 收不到不代表事件遺失**，需改用瀏覽器 DevTools 或伺服器端紀錄確認。
+     每筆事件帶 `source`（`both`／`network`／`inpage`）與 `transport`（`beacon`／`fetch`／`xhr`／`image`）。頁面卸載（整頁跳轉、`pagehide`）時發出的 `sendBeacon`／`fetch(keepalive)`，Playwright 網路層完全看不到：同網域跳轉會由頁面內暫存於下一頁補回；**跨網域跳轉前送出的事件 `ga4`／`network` 收不到，不代表事件遺失**，改用 NetLog 確認：
+     ```bash
+     playpilot stop && playpilot start --netlog        # 啟用 Chromium NetLog（寫入 ~/.playpilot/netlog/，權限 0600）
+     playpilot netlog --filter g/collect               # 列出時間、狀態碼、方法、上傳大小與 [GA4 tid en=…]
+     playpilot netlog --filter g/collect --full --json # 完整 URL；net_error 欄位代表送出失敗
+     ```
+     NetLog 只記錄 URL、狀態碼與上傳大小，不含 request body：批次送出時只在 body 的事件名稱看不到，只能確認「該筆請求已送出並回 204」。NetLog 不含 Cookie 與憑證標頭，但 URL 可能帶敏感參數，不要貼到外部。
    - 只清空已收集紀錄不輸出（對應 `pilot.clear()`，可指定 `events`、`ga4`、`console`、`network`、`intercepted` 或省略清空全部）：
      ```bash
      playpilot clear events ga4

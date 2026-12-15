@@ -18,6 +18,8 @@ import {
   attachBeaconCapture,
   attachQueueBinding,
   buildDefaultScreenshotPath,
+  buildNetLogLaunchArg,
+  createNetLogFile,
   CLEAR_TARGETS,
   EventCollector,
   hasActiveOriginPolicy,
@@ -83,6 +85,8 @@ export interface LaunchOptions {
   locale?: string;
   /** 安全政策載入選項（僅供程式內注入，例如測試隔離使用者 ~/.playpilot/policy.json；CLI 不開放） */
   securityPolicyOptions?: LoadSecurityPolicyOptions;
+  /** 啟用 Chromium NetLog，寫入 ~/.playpilot/netlog/（可觀測頁面卸載時送出的請求） */
+  netlog?: boolean;
 }
 
 export class BrowserSession {
@@ -96,6 +100,7 @@ export class BrowserSession {
   private locale: string | undefined;
   private lastActionPoint: ActionPoint | null = null;
   private browserSource: BrowserSource = 'bundled';
+  private netlogPath: string | null = null;
   private readonly collector = new EventCollector();
   private readonly watchedQueues = new Set<string>();
   private interceptConfig: InterceptConfig = { navigation: 'off', popup: 'off' };
@@ -172,8 +177,15 @@ export class BrowserSession {
     this.mobile = Boolean(options.mobile);
     this.locale = resolveLocale(options.locale);
     const headless = !options.headed;
+    const args: string[] = [];
+    if (options.netlog) {
+      this.netlogPath = await createNetLogFile('daemon');
+      args.push(buildNetLogLaunchArg(this.netlogPath));
+    }
     const resolved = await launchWithFallback(options.browser ?? 'auto', (source) =>
-      source === 'bundled' ? chromium.launch({ headless }) : chromium.launch({ headless, channel: source }),
+      source === 'bundled'
+        ? chromium.launch({ headless, args })
+        : chromium.launch({ headless, args, channel: source }),
     );
     this.browser = resolved.browser;
     this.browserSource = resolved.source;
@@ -633,6 +645,7 @@ export class BrowserSession {
       headed: this.headed,
       cursor: this.cursorEnabled,
       browser: this.browserSource,
+      netlog: this.netlogPath,
       url: page.url(),
       title: await page.title(),
       viewport: page.viewportSize(),

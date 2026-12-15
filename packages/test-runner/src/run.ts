@@ -10,7 +10,9 @@ import {
   assertTestTargetAllowed,
   BROWSER_ENV_VAR,
   getAuthFilePath,
+  createTestNetLogDir,
   getStateDir,
+  TEST_NETLOG_DIR_ENV_VAR,
   hasActiveOriginPolicy,
   loadSecurityPolicy,
   parseBrowserPreference,
@@ -39,6 +41,10 @@ export interface RunPlaywrightTestsOptions {
   timeoutMs?: number;
   trace?: boolean;
   json?: boolean;
+  /** 啟用 Chromium NetLog，每個 worker 寫一個檔案到 ~/.playpilot/netlog/test-<時間>/ */
+  netlog?: boolean;
+  /** 建立 NetLog 目錄後回呼（供 CLI 顯示路徑） */
+  onNetLogDir?: (dir: string) => void;
 }
 
 function commonParentDir(dirs: string[]): string {
@@ -214,6 +220,13 @@ export async function runPlaywrightTests(options: RunPlaywrightTestsOptions): Pr
   }
   if (options.timeoutMs !== undefined) {
     env['PLAYPILOT_TEST_TIMEOUT_MS'] = String(options.timeoutMs);
+  }
+  // 只有明確指定 --netlog 才啟用，不沿用外部殘留的環境變數
+  delete env[TEST_NETLOG_DIR_ENV_VAR];
+  if (options.netlog) {
+    const netlogDir = await createTestNetLogDir();
+    env[TEST_NETLOG_DIR_ENV_VAR] = netlogDir;
+    options.onNetLogDir?.(netlogDir);
   }
 
   const cliArgs = ['test', '--config', configPath];

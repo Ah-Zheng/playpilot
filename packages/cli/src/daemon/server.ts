@@ -54,6 +54,8 @@ export interface DaemonOptions {
   locale?: string;
   /** 安全政策載入選項（僅供程式內注入，例如測試隔離使用者 ~/.playpilot/policy.json；CLI 不開放） */
   securityPolicyOptions?: LoadSecurityPolicyOptions;
+  /** 啟用 Chromium NetLog */
+  netlog?: boolean;
 }
 
 export interface RunningDaemon {
@@ -97,6 +99,9 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
   }
   if (options.locale !== undefined) {
     launchOpts.locale = options.locale;
+  }
+  if (options.netlog) {
+    launchOpts.netlog = true;
   }
   if (options.securityPolicyOptions !== undefined) {
     launchOpts.securityPolicyOptions = options.securityPolicyOptions;
@@ -454,6 +459,9 @@ export function parseCliArgs(argv: string[]): DaemonOptions {
   }
   if (argv.includes('--mobile')) {
     opts.mobile = true;
+  }
+  if (argv.includes('--netlog')) {
+    opts.netlog = true;
   }
   const localeIdx = argv.indexOf('--locale');
   const localeVal = localeIdx !== -1 ? argv[localeIdx + 1] : undefined;

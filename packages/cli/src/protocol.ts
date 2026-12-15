@@ -19,6 +19,8 @@ export interface StatusData {
   cursor: boolean;
   /** 實際啟動的瀏覽器來源：bundled | chrome | msedge */
   browser: string;
+  /** 啟用 NetLog 時的檔案路徑，未啟用為 null */
+  netlog: string | null;
   url: string;
   title: string;
   viewport: { width: number; height: number } | null;
