@@ -11,7 +11,12 @@ import {
   type DaemonResponse,
 } from '../protocol.js';
 import { BrowserSession, type LaunchOptions } from './browser.js';
-import { BROWSER_ENV_VAR, parseBrowserPreference, type BrowserPreference } from '@playpilot/shared';
+import {
+  BROWSER_ENV_VAR,
+  parseBrowserPreference,
+  type BrowserPreference,
+  type LoadSecurityPolicyOptions,
+} from '@playpilot/shared';
 
 const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_IPC_LINE_BYTES = 2 * 1024 * 1024;
@@ -47,6 +52,8 @@ export interface DaemonOptions {
   mobile?: boolean;
   /** 瀏覽器語系（如 zh-TW、en-US） */
   locale?: string;
+  /** 安全政策載入選項（僅供程式內注入，例如測試隔離使用者 ~/.playpilot/policy.json；CLI 不開放） */
+  securityPolicyOptions?: LoadSecurityPolicyOptions;
 }
 
 export interface RunningDaemon {
@@ -90,6 +97,9 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
   }
   if (options.locale !== undefined) {
     launchOpts.locale = options.locale;
+  }
+  if (options.securityPolicyOptions !== undefined) {
+    launchOpts.securityPolicyOptions = options.securityPolicyOptions;
   }
   await session.launch(launchOpts);
 

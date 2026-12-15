@@ -25,6 +25,7 @@ import {
   installQueueHookInPage,
   launchWithFallback,
   loadSecurityPolicy,
+  type LoadSecurityPolicyOptions,
   matchesUrlPattern,
   MOBILE_DEVICE_PROFILE,
   resolveLocale,
@@ -80,6 +81,8 @@ export interface LaunchOptions {
   mobile?: boolean;
   /** 瀏覽器語系（如 zh-TW、en-US），未指定時讀取 PLAYPILOT_LOCALE */
   locale?: string;
+  /** 安全政策載入選項（僅供程式內注入，例如測試隔離使用者 ~/.playpilot/policy.json；CLI 不開放） */
+  securityPolicyOptions?: LoadSecurityPolicyOptions;
 }
 
 export class BrowserSession {
@@ -157,7 +160,7 @@ export class BrowserSession {
     if (this.browser) {
       return;
     }
-    this.securityPolicy = await loadSecurityPolicy();
+    this.securityPolicy = await loadSecurityPolicy(options.securityPolicyOptions);
     let storageStatePath: string | undefined;
     if (options.authProfile) {
       const candidate = getAuthFilePath(options.authProfile);

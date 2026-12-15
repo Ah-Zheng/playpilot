@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isDaemonRunning, sendCommand } from '../packages/cli/src/client.js';
-import { startDaemonServer, type RunningDaemon } from '../packages/cli/src/daemon/server.js';
+import { startDaemonServer, type DaemonOptions, type RunningDaemon } from '../packages/cli/src/daemon/server.js';
 import {
   parseViewportArgs,
   validateAuthName,
@@ -38,6 +38,10 @@ describe('PlayPilot daemon integration', () => {
   let testServer: http.Server | null = null;
   const originalHome = process.env['PLAYPILOT_HOME'];
 
+  /** 以暫存目錄取代使用者家目錄載入政策，避免本機 ~/.playpilot/policy.json 影響測試（系統受管政策仍套用） */
+  const startTestDaemon = (options: DaemonOptions): Promise<RunningDaemon> =>
+    startDaemonServer({ ...options, securityPolicyOptions: { homeDir: tmpHome } });
+
   beforeEach(async () => {
     tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), 'playpilot-test-'));
     process.env['PLAYPILOT_HOME'] = tmpHome;
@@ -63,7 +67,7 @@ describe('PlayPilot daemon integration', () => {
   });
 
   it('starts daemon, opens a page, captures console errors, takes screenshot, and cleans up', async () => {
-    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0 });
     expect(await isDaemonRunning()).toBe(true);
 
     const status = await sendCommand<StatusData>({ action: 'status' });
@@ -100,7 +104,7 @@ describe('PlayPilot daemon integration', () => {
   }, 30_000);
 
   it('supports snapshot @eN refs, fill, click, wait, press, and eval', async () => {
-    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0 });
 
     const html = encodeURIComponent(`<!doctype html>
       <html>
@@ -148,7 +152,7 @@ describe('PlayPilot daemon integration', () => {
   }, 30_000);
 
   it('limits snapshot output by scope, viewport, and limit', async () => {
-    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0 });
 
     const html = encodeURIComponent(`<!doctype html>
       <html>
@@ -189,7 +193,7 @@ describe('PlayPilot daemon integration', () => {
   }, 30_000);
 
   it('supports @eN as snapshot scope', async () => {
-    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0 });
     const html = encodeURIComponent(
       '<!doctype html><html><body><div role="tab" tabindex="0"><button>Inner</button></div><button>Outer</button></body></html>',
     );
@@ -218,7 +222,7 @@ describe('PlayPilot daemon integration', () => {
     });
 
     const url = `http://127.0.0.1:${port}/`;
-    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0 });
     await sendCommand<OpenData>({ action: 'open', url });
 
     await sendCommand<EvalData>({
@@ -261,7 +265,7 @@ describe('PlayPilot daemon integration', () => {
     expect(() => parseViewportArgs('0', '800')).toThrow();
     expect(() => parseViewportArgs('abc', '800')).toThrow();
 
-    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0 });
 
     const html = encodeURIComponent(`<!doctype html>
       <html>
@@ -402,7 +406,7 @@ describe('PlayPilot daemon integration', () => {
       });
     });
 
-    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0 });
     const watchRes = await sendCommand<WatchQueueData>({
       action: 'watch-queue',
       names: ['demoQueue'],
@@ -477,7 +481,7 @@ describe('PlayPilot daemon integration', () => {
       });
     });
 
-    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0 });
 
     // 同源整頁跳轉：卸載時送出的請求 Playwright 網路層看不到，由頁面內 sessionStorage 暫存於下一頁補回
     const sameTo = encodeURIComponent(`http://127.0.0.1:${port}/landing`);
@@ -529,7 +533,7 @@ describe('PlayPilot daemon integration', () => {
     });
 
     const homeUrl = `http://127.0.0.1:${port}/`;
-    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0 });
 
     const cfg = await sendCommand<InterceptConfig>({
       action: 'intercept-set',
@@ -573,7 +577,7 @@ describe('PlayPilot daemon integration', () => {
   }, 30_000);
 
   it('shows a non-blocking fake cursor and keeps it out of snapshot and screenshots', async () => {
-    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0, cursor: true });
+    daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0, cursor: true });
 
     const status = await sendCommand<StatusData>({ action: 'status' });
     expect(status.cursor).toBe(true);
@@ -633,7 +637,7 @@ describe('PlayPilot daemon integration', () => {
   }, 30_000);
 
   it('does not render the fake cursor in headless mode by default but still supports --mark', async () => {
-    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0 });
 
     const status = await sendCommand<StatusData>({ action: 'status' });
     expect(status.cursor).toBe(false);
@@ -671,7 +675,7 @@ describe('PlayPilot daemon integration', () => {
         });
       });
 
-      daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+      daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0 });
 
       // 白名單內的 127.0.0.1 可開啟
       const okOpen = await sendCommand<OpenData>({ action: 'open', url: `http://127.0.0.1:${port}/` });
@@ -708,7 +712,7 @@ describe('PlayPilot daemon integration', () => {
   }, 30_000);
 
   it('clears specific or all collected logs silently via clear action', async () => {
-    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0 });
     await sendCommand<WatchQueueData>({ action: 'watch-queue', names: ['dataLayer'] });
 
     const html = encodeURIComponent(
@@ -737,7 +741,7 @@ describe('PlayPilot daemon integration', () => {
     process.env['PLAYPILOT_SCREENSHOT_DIR'] = customDir;
 
     try {
-      daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+      daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0 });
       await sendCommand<OpenData>({
         action: 'open',
         url: 'data:text/html,<!doctype html><html><body><h1>Shot</h1></body></html>',
@@ -758,7 +762,7 @@ describe('PlayPilot daemon integration', () => {
   }, 30_000);
 
   it('supports screenshot --mark-target and click --screenshot-before with mark', async () => {
-    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0 });
     const html = encodeURIComponent(`<!doctype html>
       <html>
         <body>
@@ -807,7 +811,7 @@ describe('PlayPilot daemon integration', () => {
   }, 30_000);
 
   it('supports full mobile emulation and locale on start and dynamic mobile toggle via viewport', async () => {
-    daemon = await startDaemonServer({
+    daemon = await startTestDaemon({
       headed: false,
       idleTimeoutMs: 0,
       mobile: true,
@@ -885,7 +889,7 @@ describe('PlayPilot daemon integration', () => {
       });
     });
 
-    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0 });
     await sendCommand<OpenData>({ action: 'open', url: `http://127.0.0.1:${port}/page` });
 
     // 等待延遲的 GA4 事件送達
@@ -972,7 +976,7 @@ describe('PlayPilot daemon integration', () => {
       });
     });
 
-    daemon = await startDaemonServer({ headed: false, idleTimeoutMs: 0 });
+    daemon = await startTestDaemon({ headed: false, idleTimeoutMs: 0 });
     const pageUrl = `http://127.0.0.1:${port}/cart`;
     await sendCommand<OpenData>({ action: 'open', url: pageUrl, waitUntil: 'networkidle' });
 
