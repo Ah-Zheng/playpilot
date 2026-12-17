@@ -23,8 +23,8 @@ export function isApiNetworkEntry(entry: Pick<NetworkEntry, 'resourceType' | 'me
   );
 }
 
-/** 驗證並正規化 --ignore pattern 清單，無效正則表達式時拋出錯誤 */
-export function normalizeIgnorePatterns(patterns?: string[]): string[] {
+/** 驗證並正規化 --ignore / --filter pattern 清單，無效正則表達式時拋出錯誤 */
+function normalizePatterns(patterns: string[] | undefined, optionName: '--ignore' | '--filter'): string[] {
   const normalized = (patterns ?? []).map((p) => p.trim()).filter((p) => p.length > 0);
   for (const pattern of normalized) {
     if (pattern.length >= 2 && pattern.startsWith('/') && pattern.endsWith('/')) {
@@ -32,7 +32,7 @@ export function normalizeIgnorePatterns(patterns?: string[]): string[] {
         new RegExp(pattern.slice(1, -1));
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        throw new Error(`無效的 --ignore 正則表達式 "${pattern}": ${msg}`);
+        throw new Error(`無效的 ${optionName} 正則表達式 "${pattern}": ${msg}`);
       }
     }
   }
@@ -503,7 +503,8 @@ export class EventCollector {
         ? { failedOnly: failedOnlyOrOptions, clear: clearArg }
         : failedOnlyOrOptions;
 
-    const ignorePatterns = normalizeIgnorePatterns(options.ignore);
+    const ignorePatterns = normalizePatterns(options.ignore, '--ignore');
+    const filterPatterns = normalizePatterns(options.filter, '--filter');
     const defaultOrigin = options.firstParty ? extractUrlOrigin(options.pageOrigin) : null;
 
     const source: SequencedNetworkEntry[] = options.apiOnly
@@ -521,6 +522,9 @@ export class EventCollector {
             return false;
           }
         }
+      }
+      if (filterPatterns.length > 0 && !filterPatterns.some((pattern) => matchesUrlPattern(entry.url, pattern))) {
+        return false;
       }
       if (ignorePatterns.length > 0) {
         const candidates = [entry.url, entry.failureText];

@@ -146,6 +146,7 @@ export type DaemonRequestPayload =
       failedOnly?: boolean;
       apiOnly?: boolean;
       firstParty?: boolean;
+      filter?: string[];
       ignore?: string[];
       timeline?: boolean;
       clear?: boolean;

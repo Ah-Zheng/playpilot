@@ -6,6 +6,7 @@ import {
   parseGa4CollectRequest,
 } from '../packages/shared/src/collector.js';
 import { shouldInterceptNavigation } from '../packages/shared/src/paths.js';
+import type { NetworkFilterOptions } from '../packages/shared/src/types.js';
 
 describe('EventCollector', () => {
   it('filters console entries by level and supports clear', () => {
@@ -368,6 +369,40 @@ describe('EventCollector', () => {
     ]);
 
     expect(() => collector.getNetwork({ ignore: ['/[invalid/'] })).toThrow(/--ignore/);
+  });
+
+  it('filters network entries by URL with --filter patterns', () => {
+    const collector = new EventCollector();
+    const push = (url: string, extra: { failed?: boolean; failureText?: string } = {}): void =>
+      collector.pushNetwork({
+        timestamp: '2026-01-01T00:00:00.000Z',
+        method: 'GET',
+        url,
+        resourceType: 'fetch',
+        failed: false,
+        ...extra,
+      });
+    push('https://shop.test/api/cart?id=1');
+    push('https://shop.test/api/cart/heartbeat');
+    push('https://shop.test/api/orders/42', { failed: true });
+    push('https://shop.test/main.js', { failed: true, failureText: 'blocked /api/cart' });
+    const paths = (options: NetworkFilterOptions): string[] =>
+      collector.getNetwork(options).map((e) => new URL(e.url).pathname);
+
+    // 子字串只比對 URL，不比對 failureText
+    expect(paths({ filter: ['/api/cart'] })).toEqual(['/api/cart', '/api/cart/heartbeat']);
+    // 多個 pattern 符合任一即保留
+    expect(paths({ filter: ['id=1', '/orders\\/\\d+$/'] })).toEqual(['/api/cart', '/api/orders/42']);
+    // 與其他條件為 AND
+    expect(paths({ filter: ['/api/cart'], ignore: ['heartbeat'] })).toEqual(['/api/cart']);
+    expect(paths({ filter: ['/api/'], failedOnly: true })).toEqual(['/api/orders/42']);
+    expect(paths({ filter: ['no-match'] })).toEqual([]);
+    // 空清單與空白 pattern 視為未篩選
+    expect(paths({ filter: [] })).toHaveLength(4);
+    expect(paths({ filter: [' '] })).toHaveLength(4);
+    // 無效正則須報錯，且不可先清空紀錄
+    expect(() => collector.getNetwork({ filter: ['/[invalid/'], clear: true })).toThrow(/--filter/);
+    expect(collector.getNetwork()).toHaveLength(4);
   });
 
   it('tracks auto action and manual mark precedence', () => {

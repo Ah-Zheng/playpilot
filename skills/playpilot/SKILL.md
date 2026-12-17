@@ -26,6 +26,7 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
    playpilot check --first-party --ignore sentry.io --ignore "/429/"  # 排除第三方雜訊或指定 pattern
    ```
    若有錯誤，用 `playpilot console --level error` 或 `playpilot network --failed` 查看明細（預設已合併重複項、只留第一行並截短 URL；真的需要 stack 或 query string 時才加 `--full`）。
+   只想看特定請求時用 `playpilot network --filter /api/cart`（比對完整 URL 的子字串或 `"/regex/"`；可重複指定，符合任一即列出；可搭配 `--api`、`--failed`、`--ignore` 等縮小範圍）。頭尾都是 `/` 會被當成正則：`/api/` 等同比對 `api`，要比對路徑片段請寫 `/api/cart` 或 `"/\/api\//"`。
 3. **觀測頁面並互動（省 Token 原則）**：
    - 先取得精簡元素清單與 `@eN` 編號，**優先縮小範圍**：
      ```bash

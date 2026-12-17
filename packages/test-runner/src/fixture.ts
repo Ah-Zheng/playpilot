@@ -91,7 +91,7 @@ export interface PilotFixture {
   errors(): { console: ConsoleEntry[]; network: NetworkEntry[] };
   /** 取得 console 紀錄 */
   console(level?: ConsoleFilterLevel): ConsoleEntry[];
-  /** 取得 network 紀錄（支援 apiOnly、firstParty、ignore、timeline 等過濾與排序） */
+  /** 取得 network 紀錄（支援 apiOnly、firstParty、filter、ignore、timeline 等過濾與排序） */
   network(options?: Omit<NetworkFilterOptions, 'clear'>): NetworkEntry[];
   /** 設定或清除目前的操作步驟標記（用於為後續 API 請求分段；不傳參數表示清除） */
   mark(label?: string): void;

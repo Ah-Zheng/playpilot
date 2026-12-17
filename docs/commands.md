@@ -50,7 +50,8 @@ playpilot screenshot --mark      # 以紅圈標記最後一次互動位置（換
 playpilot screenshot --mark-target @e7  # 即時量測指定元素並以紅圈標記
 playpilot console --level error  # 查看 Console 錯誤與 JS 例外
 playpilot network --failed       # 查看失敗或 HTTP >= 400 的網路請求
-playpilot network --api --first-party --timeline  # 依發起順序與操作步驟分段列出 fetch/xhr API 呼叫時間軸（支援 --ignore / --json）
+playpilot network --filter /api/cart --filter "/orders\/\d+/"  # 只列出 URL 符合子字串或 /regex/ 的請求（可重複指定，符合任一即列出；可搭配 --ignore 等條件）
+playpilot network --api --first-party --timeline  # 依發起順序與操作步驟分段列出 fetch/xhr API 呼叫時間軸（支援 --filter / --ignore / --json）
 playpilot mark "套用優惠券"      # 手動標記操作步驟（用於為後續 API 請求分段；--clear 恢復自動標記）
 # console / network / check 預設合併重複項、截短訊息與 URL、只列最近 20 組；--limit 0 取消上限，--full 看完整內容
 playpilot events watch <name>    # 監聽指定 window.<name> 全域事件陣列（跳轉亦保留）

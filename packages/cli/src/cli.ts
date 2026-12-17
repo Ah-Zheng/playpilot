@@ -674,6 +674,7 @@ program
   .option('--failed', '只顯示失敗或 HTTP >= 400 的請求', false)
   .option('--api', '只顯示 API 請求（fetch / xhr，排除靜態資源與 OPTIONS preflight）', false)
   .option('--first-party', '只顯示與目前頁面同站的請求', false)
+  .option('--filter <pattern>', '只顯示 URL 符合子字串或 /regex/ 的請求（可重複指定，符合任一即顯示）', collectOption, [])
   .option('--ignore <pattern>', '排除符合子字串或 /regex/ 的請求（可重複指定）', collectOption, [])
   .option('--timeline', '以時間軸模式依發起順序與操作步驟分段顯示（不合併重複項，預設不限制筆數）', false)
   .option('--limit <n>', '最多列出最近幾組／幾筆（0 表示不限制；一般模式預設 20，--timeline 預設 0）')
@@ -685,6 +686,7 @@ program
       failed: boolean;
       api: boolean;
       firstParty: boolean;
+      filter: string[];
       ignore: string[];
       timeline: boolean;
       limit?: string;
@@ -700,6 +702,7 @@ program
           failedOnly: boolean;
           apiOnly?: boolean;
           firstParty?: boolean;
+          filter?: string[];
           ignore?: string[];
           timeline?: boolean;
           clear: boolean;
@@ -710,6 +713,7 @@ program
         };
         if (opts.api) payload.apiOnly = true;
         if (opts.firstParty) payload.firstParty = true;
+        if (opts.filter.length > 0) payload.filter = opts.filter;
         if (opts.ignore.length > 0) payload.ignore = opts.ignore;
         if (opts.timeline) payload.timeline = true;
 

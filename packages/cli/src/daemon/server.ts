@@ -169,6 +169,7 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
             failedOnly?: boolean;
             apiOnly?: boolean;
             firstParty?: boolean;
+            filter?: string[];
             ignore?: string[];
             timeline?: boolean;
             clear?: boolean;
@@ -176,6 +177,7 @@ export async function startDaemonServer(options: DaemonOptions): Promise<Running
           if (req.failedOnly !== undefined) networkOpts.failedOnly = req.failedOnly;
           if (req.apiOnly !== undefined) networkOpts.apiOnly = req.apiOnly;
           if (req.firstParty !== undefined) networkOpts.firstParty = req.firstParty;
+          if (req.filter !== undefined) networkOpts.filter = req.filter;
           if (req.ignore !== undefined) networkOpts.ignore = req.ignore;
           if (req.timeline !== undefined) networkOpts.timeline = req.timeline;
           if (req.clear !== undefined) networkOpts.clear = req.clear;

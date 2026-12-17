@@ -1071,5 +1071,12 @@ describe('PlayPilot daemon integration', () => {
       expect(typeof entry.durationMs).toBe('number');
       expect(entry.pageUrl).toBe(pageUrl);
     }
+
+    const filtered = await sendCommand<NetworkEntry[]>({
+      action: 'network',
+      filter: ['/api/coupon', '/order$/'],
+    });
+    expect(filtered.map((e) => new URL(e.url).pathname)).toEqual(['/api/coupon', '/api/order']);
+    await expect(sendCommand({ action: 'network', filter: ['/[invalid/'] })).rejects.toThrow(/--filter/);
   }, 30_000);
 });

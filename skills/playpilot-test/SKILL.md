@@ -54,7 +54,7 @@ test('商品頁點擊結帳驗證埋點與跳轉', async ({ page, pilot }) => {
 | `pilot.intercepted(kind?)` / `pilot.interceptedUrls(kind?)` | 回傳 `InterceptedNavEntry[]`（`{ timestamp, kind, fromUrl, targetUrl, blocked }`）或 `targetUrl` 字串陣列 |
 | `pilot.errors()` | 回傳 `{ console: ConsoleEntry[], network: NetworkEntry[] }`（僅含 `error`/`pageerror` 與 `failed: true` 請求） |
 | `pilot.console(level?)` | 回傳 `ConsoleEntry[]`：`{ timestamp, level, text, location? }` |
-| `pilot.network({ failedOnly?, apiOnly?, firstParty?, ignore?, timeline? })` | 回傳 `NetworkEntry[]`：`{ timestamp, startedAt?, durationMs?, method, url, status?, statusText?, resourceType, failed, failureText?, pageUrl?, action? }`（`apiOnly` 僅留 `fetch`/`xhr` 並排除 `OPTIONS`） |
+| `pilot.network({ failedOnly?, apiOnly?, firstParty?, filter?, ignore?, timeline? })` | 回傳 `NetworkEntry[]`：`{ timestamp, startedAt?, durationMs?, method, url, status?, statusText?, resourceType, failed, failureText?, pageUrl?, action? }`（`apiOnly` 僅留 `fetch`/`xhr` 並排除 `OPTIONS`；`filter: string[]` 只留 URL 符合任一子字串或 `/regex/` 字串者，`ignore: string[]` 則排除） |
 | `pilot.mark(label?)` | 設定手動操作步驟標記，讓後續觸發的 API 紀錄帶上該 `action` 分段；省略參數可清除手動標記 |
 | `pilot.clear(targets?)` | 清空指定（`events`/`ga4`/`intercepted`/`console`/`network`）或全部紀錄 |
 | `await pilot.highlight(target, { kind?, animate? })` | 移動假游標至元素並記錄座標（支援 Playwright `Locator` 或 CSS selector） |

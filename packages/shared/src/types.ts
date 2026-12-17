@@ -38,6 +38,8 @@ export interface NetworkFilterOptions {
   firstParty?: boolean;
   /** firstParty 比對基準的頁面 origin（未提供時退回使用 entry.pageUrl 的 origin） */
   pageOrigin?: string;
+  /** 只保留 url 符合子字串或 /regex/ 的請求（多個 pattern 符合任一即保留；同時符合 ignore 者仍排除） */
+  filter?: string[];
   /** 排除符合子字串或 /regex/ 的請求（比對 url 與 failureText） */
   ignore?: string[];
   /** 依請求發起時間（startedAt）升冪排序，供時間軸／流程圖使用 */
