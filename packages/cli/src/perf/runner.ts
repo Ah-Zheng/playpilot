@@ -3,6 +3,7 @@ import path from 'node:path';
 import { chromium, type BrowserContextOptions } from 'playwright';
 import {
   aggregatePerfRuns,
+  assertChromiumSource,
   assertNavigationUrlAllowed,
   BROWSER_ENV_VAR,
   computeCoverageSummary,
@@ -118,6 +119,10 @@ export async function runPerfAudit(options: PerfAuditOptions): Promise<PerfRepor
   if (enableTrace) diagnosticsEnabled.push('trace');
 
   const browserPref = options.browser ?? parseBrowserPreference(process.env[BROWSER_ENV_VAR]);
+  // perf 依賴 CDP（Network／Emulation／screencast）與 Chromium tracing，Firefox／WebKit 無法使用
+  if (browserPref === 'firefox' || browserPref === 'webkit') {
+    assertChromiumSource(browserPref, 'perf 效能審計');
+  }
   const resolved = await launchWithFallback(browserPref, (source) =>
     source === 'bundled'
       ? chromium.launch({ headless: true })

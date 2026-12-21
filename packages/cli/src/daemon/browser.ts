@@ -3,6 +3,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   chromium,
+  firefox,
+  webkit,
   type Browser,
   type BrowserContext,
   type BrowserContextOptions,
@@ -16,12 +18,14 @@ import {
   assertUploadPathAllowed,
   attachNavGuard,
   attachBeaconCapture,
+  assertChromiumSource,
   attachQueueBinding,
   buildDefaultScreenshotPath,
   buildNetLogLaunchArg,
   createNetLogFile,
   CLEAR_TARGETS,
   EventCollector,
+  getBrowserEngine,
   hasActiveOriginPolicy,
   installContextSecurityGuards,
   installQueueHookInPage,
@@ -89,6 +93,20 @@ export interface LaunchOptions {
   netlog?: boolean;
 }
 
+/** 依來源啟動對應引擎：bundled／chrome／msedge 為 Chromium，firefox／webkit 使用各自的 Playwright 引擎。 */
+function launchBrowserSource(source: BrowserSource, headless: boolean, args: string[]): Promise<Browser> {
+  switch (source) {
+    case 'firefox':
+      return firefox.launch({ headless });
+    case 'webkit':
+      return webkit.launch({ headless });
+    case 'bundled':
+      return chromium.launch({ headless, args });
+    default:
+      return chromium.launch({ headless, args, channel: source });
+  }
+}
+
 export class BrowserSession {
   private browser: Browser | null = null;
   private context: BrowserContext | null = null;
@@ -132,6 +150,10 @@ export class BrowserSession {
       : {
           viewport: { width: 1440, height: 900 },
         };
+    // Firefox 不支援 isMobile（Playwright 會直接拋錯），其餘手機參數（viewport／touch／UA）照常套用
+    if (getBrowserEngine(this.browserSource) === 'firefox') {
+      delete contextOptions.isMobile;
+    }
     if (this.locale) {
       contextOptions.locale = this.locale;
     }
@@ -178,15 +200,17 @@ export class BrowserSession {
     this.locale = resolveLocale(options.locale);
     const headless = !options.headed;
     const args: string[] = [];
+    const preference = options.browser ?? 'auto';
     if (options.netlog) {
+      if (preference === 'firefox' || preference === 'webkit') {
+        throw new Error(
+          `NetLog 僅支援 Chromium 系列瀏覽器（目前為 ${preference}），請移除 --netlog 或改用 --browser bundled | chrome | msedge`,
+        );
+      }
       this.netlogPath = await createNetLogFile('daemon');
       args.push(buildNetLogLaunchArg(this.netlogPath));
     }
-    const resolved = await launchWithFallback(options.browser ?? 'auto', (source) =>
-      source === 'bundled'
-        ? chromium.launch({ headless, args })
-        : chromium.launch({ headless, args, channel: source }),
-    );
+    const resolved = await launchWithFallback(preference, (source) => launchBrowserSource(source, headless, args));
     this.browser = resolved.browser;
     this.browserSource = resolved.source;
     await this.createContextAndPage(storageStatePath);
@@ -342,6 +366,7 @@ export class BrowserSession {
     const page = this.ensurePage();
     await page.setViewportSize({ width, height });
     if (mobile !== undefined) {
+      assertChromiumSource(this.browserSource, 'viewport --mobile／--desktop 的裝置模擬切換（需 CDP）');
       // CDP Emulation override 綁定於 CDPSession 生命週期，須保持連線不可立即 detach
       if (!this.emulationCdp) {
         this.emulationCdp = await this.ensureContext().newCDPSession(page);

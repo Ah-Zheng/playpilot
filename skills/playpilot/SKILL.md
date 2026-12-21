@@ -132,8 +132,9 @@ playpilot perf <url> --coverage --filmstrip --trace   # 進階診斷：未使用
 
 1. 執行 `playpilot doctor`（或加 `--json`）檢查 Node、瀏覽器來源、狀態目錄與 daemon；有 `[FAIL]` 時 exit code 非 0。
 2. 沒有可用瀏覽器時，請使用者執行 `playpilot install-browser` 下載 Chromium（已安裝但需強制重裝時加 `--force`），或在已安裝 Google Chrome 的環境改用 `playpilot start --browser chrome`。
-3. 瀏覽器來源可用 `--browser auto|bundled|chrome|msedge` 或環境變數 `PLAYPILOT_BROWSER` 指定；預設 `auto` 會依序嘗試 bundled → chrome → msedge。
-4. 懷疑是舊版問題時，可執行 `playpilot update --check`（或加 `--json`）確認是否有新版；實際更新（`playpilot update`）與移除（`playpilot uninstall`）會替換或刪除使用者的安裝，請告知使用者自行在終端機執行，不要代為執行。
+3. 瀏覽器來源可用 `--browser auto|bundled|chrome|msedge|firefox|webkit` 或環境變數 `PLAYPILOT_BROWSER` 指定；預設 `auto` 會依序嘗試 bundled → chrome → msedge（不會自動退回 firefox／webkit）。
+4. 要驗證 Firefox 或 Safari（WebKit 引擎）相容性：先 `playpilot install-browser firefox`／`webkit`，再 `playpilot start --browser firefox|webkit`（`pp test`、`pp perf` 同樣有 `--browser`）。`--netlog`、`pp perf`、`viewport --mobile／--desktop` 僅 Chromium 支援，其他引擎會回報錯誤；Firefox 的 `--mobile` 不含 isMobile。
+5. 懷疑是舊版問題時，可執行 `playpilot update --check`（或加 `--json`）確認是否有新版；實際更新（`playpilot update`）與移除（`playpilot uninstall`）會替換或刪除使用者的安裝，請告知使用者自行在終端機執行，不要代為執行。
 
 ## 在 Claude Code 沙箱中使用
 

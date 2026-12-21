@@ -10,10 +10,12 @@ playpilot start --auth work      # 啟動時載入已儲存的登入態
 playpilot open https://example.com
 playpilot status
 playpilot stop
-playpilot start --browser chrome # 改用系統 Google Chrome（auto | bundled | chrome | msedge）
+playpilot start --browser chrome # 改用系統 Google Chrome（auto | bundled | chrome | msedge | firefox | webkit）
+playpilot start --browser webkit  # 改用 WebKit（Safari 引擎；Firefox 同理用 --browser firefox，需先 install-browser）
 playpilot doctor                 # 檢查 Node、瀏覽器來源、狀態目錄、daemon 與 Claude Code 設定
 playpilot setup-claude           # 自動補齊 ~/.claude/settings.json 沙箱排除與權限（支援 --dry-run / --scope project）
 playpilot install-browser        # 下載 Playwright Chromium（lite 版或缺少瀏覽器時，加 --force 強制重裝）
+playpilot install-browser webkit # 下載 WebKit（Safari 引擎）；也可指定 firefox 或 all
 playpilot update [--check]       # 更新 macOS 可攜包至最新版（--check 只檢查）
 playpilot uninstall              # 移除 macOS 可攜包（保留 ~/.playpilot 登入態）
 ```

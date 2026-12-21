@@ -38,12 +38,12 @@ describe('doctor / client / server CLI helpers', () => {
   });
 
   it('runDoctor 在 PLAYPILOT_BROWSER 非法時回報 error 且不偽報 auto', async () => {
-    process.env['PLAYPILOT_BROWSER'] = 'firefox';
+    process.env['PLAYPILOT_BROWSER'] = 'safari';
     await fs.chmod(tmpHome, 0o755);
 
     const report = await runDoctor();
     expect(report.ok).toBe(false);
-    expect(report.browserPreference).toBe('firefox');
+    expect(report.browserPreference).toBe('safari');
     expect(report.resolvedBrowser).toBeNull();
     expect(report.checks.some((c) => c.name === 'PLAYPILOT_BROWSER' && c.level === 'error')).toBe(true);
     expect(report.checks.some((c) => c.name === 'browser')).toBe(false);

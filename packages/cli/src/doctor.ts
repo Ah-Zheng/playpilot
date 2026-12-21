@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { chromium } from 'playwright';
+import { chromium, firefox, webkit } from 'playwright';
 import { isDaemonRunning } from './client.js';
 import { inspectClaudeConfig } from './claudeConfig.js';
 import {
@@ -79,6 +79,15 @@ async function firstExisting(paths: string[]): Promise<string | null> {
   return null;
 }
 
+/** Playwright 管理的引擎（firefox／webkit）執行檔路徑；未安裝或無法取得時回傳 null。 */
+async function playwrightExecutable(engine: { executablePath(): string }): Promise<string | null> {
+  try {
+    return await firstExisting([engine.executablePath()]);
+  } catch {
+    return null;
+  }
+}
+
 export function getBrowsersPath(): string {
   const fromEnv = process.env['PLAYWRIGHT_BROWSERS_PATH'];
   if (fromEnv && fromEnv.trim().length > 0) return fromEnv;
@@ -131,11 +140,26 @@ export async function runDoctor(options: RunDoctorOptions = {}): Promise<DoctorR
   checks.push({ name: 'system chrome', level: chromePath ? 'ok' : 'warn', detail: chromePath ?? '未偵測到' });
   checks.push({ name: 'system msedge', level: edgePath ? 'ok' : 'warn', detail: edgePath ?? '未偵測到' });
 
+  const firefoxPath = await playwrightExecutable(firefox);
+  checks.push({
+    name: 'playwright firefox',
+    level: firefoxPath ? 'ok' : 'warn',
+    detail: firefoxPath ?? '未安裝（可執行 playpilot install-browser firefox，使用 --browser firefox）',
+  });
+  const webkitPath = await playwrightExecutable(webkit);
+  checks.push({
+    name: 'playwright webkit',
+    level: webkitPath ? 'ok' : 'warn',
+    detail: webkitPath ?? '未安裝（可執行 playpilot install-browser webkit，Safari 引擎，使用 --browser webkit）',
+  });
+
   const resolvedBrowser = preference
     ? pickAvailableBrowser(preference, {
         bundled: bundledFound,
         chrome: chromePath !== null,
         msedge: edgePath !== null,
+        firefox: firefoxPath !== null,
+        webkit: webkitPath !== null,
       })
     : null;
   if (preference) {
@@ -144,7 +168,9 @@ export async function runDoctor(options: RunDoctorOptions = {}): Promise<DoctorR
       level: resolvedBrowser ? 'ok' : 'error',
       detail: resolvedBrowser
         ? `將使用 ${resolvedBrowser}（偏好：${preference}）`
-        : `偏好 ${preference} 沒有可用瀏覽器，請執行 playpilot install-browser 或安裝 Google Chrome`,
+        : preference === 'firefox' || preference === 'webkit'
+          ? `偏好 ${preference} 尚未安裝，請執行 playpilot install-browser ${preference}`
+          : `偏好 ${preference} 沒有可用瀏覽器，請執行 playpilot install-browser 或安裝 Google Chrome`,
     });
   }
 

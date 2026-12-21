@@ -88,11 +88,26 @@ function collectNodePaths(): string[] {
   return Array.from(new Set(candidates));
 }
 
+export interface BrowserTarget {
+  /** Playwright 引擎；undefined 表示 Chromium */
+  browserName?: 'firefox' | 'webkit';
+  /** 系統 Chrome／Edge channel（僅 Chromium） */
+  channel?: 'chrome' | 'msedge';
+}
+
+export function resolveBrowserTarget(preference: BrowserPreference): BrowserTarget {
+  if (preference === 'firefox' || preference === 'webkit') {
+    return { browserName: preference };
+  }
+  const channel = resolveBrowserChannel(preference);
+  return channel === undefined ? {} : { channel };
+}
+
 function resolveBrowserChannel(preference: BrowserPreference): 'chrome' | 'msedge' | undefined {
   if (preference === 'chrome' || preference === 'msedge') {
     return preference;
   }
-  if (preference === 'bundled') {
+  if (preference === 'bundled' || preference === 'firefox' || preference === 'webkit') {
     return undefined;
   }
   // auto：優先使用 Playwright 管理的 Chromium，找不到時退回系統 Chrome / Edge
@@ -177,7 +192,12 @@ export async function runPlaywrightTests(options: RunPlaywrightTestsOptions): Pr
 
   const browserPref =
     options.browser ?? parseBrowserPreference(process.env[BROWSER_ENV_VAR]);
-  const browserChannel = resolveBrowserChannel(browserPref);
+  const browserTarget = resolveBrowserTarget(browserPref);
+  if (options.netlog && browserTarget.browserName !== undefined) {
+    throw new Error(
+      `NetLog 僅支援 Chromium 系列瀏覽器（目前為 ${browserTarget.browserName}），請移除 --netlog 或改用 --browser bundled | chrome | msedge`,
+    );
+  }
 
   const playwrightCli = require.resolve('@playwright/test/cli');
   const configPath = path.join(__dirname, 'config.js');
@@ -215,8 +235,14 @@ export async function runPlaywrightTests(options: RunPlaywrightTestsOptions): Pr
   if (effectiveLocale !== undefined) {
     env['PLAYPILOT_TEST_LOCALE'] = effectiveLocale;
   }
-  if (browserChannel !== undefined) {
-    env['PLAYPILOT_TEST_BROWSER_CHANNEL'] = browserChannel;
+  // 清除外部殘留值，只以本次 --browser 解析結果為準
+  delete env['PLAYPILOT_TEST_BROWSER_CHANNEL'];
+  delete env['PLAYPILOT_TEST_BROWSER_NAME'];
+  if (browserTarget.channel !== undefined) {
+    env['PLAYPILOT_TEST_BROWSER_CHANNEL'] = browserTarget.channel;
+  }
+  if (browserTarget.browserName !== undefined) {
+    env['PLAYPILOT_TEST_BROWSER_NAME'] = browserTarget.browserName;
   }
   if (options.timeoutMs !== undefined) {
     env['PLAYPILOT_TEST_TIMEOUT_MS'] = String(options.timeoutMs);

@@ -15,6 +15,8 @@ const envBase = process.env['BASE_URL'] && process.env['BASE_URL'] !== '/' ? pro
 const baseURL = process.env['PLAYPILOT_TEST_BASE_URL'] || envBase;
 const storageState = process.env['PLAYPILOT_TEST_STORAGE_STATE'];
 const browserChannel = process.env['PLAYPILOT_TEST_BROWSER_CHANNEL'];
+const rawBrowserName = process.env['PLAYPILOT_TEST_BROWSER_NAME'];
+const browserName = rawBrowserName === 'firefox' || rawBrowserName === 'webkit' ? rawBrowserName : undefined;
 const blockServiceWorkers = process.env['PLAYPILOT_TEST_BLOCK_SW'] === '1';
 const rawViewport = process.env['PLAYPILOT_TEST_VIEWPORT'];
 const mobileMode = process.env['PLAYPILOT_TEST_MOBILE'] === '1';
@@ -33,7 +35,9 @@ if (baseURL && baseURL.trim().length > 0) {
 if (storageState && storageState.trim().length > 0) {
   useOptions.storageState = storageState.trim();
 }
-if (browserChannel === 'chrome' || browserChannel === 'msedge') {
+if (browserName !== undefined) {
+  useOptions.browserName = browserName;
+} else if (browserChannel === 'chrome' || browserChannel === 'msedge') {
   useOptions.channel = browserChannel;
 }
 if (blockServiceWorkers) {
@@ -42,7 +46,10 @@ if (blockServiceWorkers) {
 if (mobileMode) {
   useOptions.viewport = { ...MOBILE_DEVICE_PROFILE.viewport };
   useOptions.deviceScaleFactor = MOBILE_DEVICE_PROFILE.deviceScaleFactor;
-  useOptions.isMobile = MOBILE_DEVICE_PROFILE.isMobile;
+  // Firefox 不支援 isMobile（Playwright 會拋錯），其餘手機參數照常套用
+  if (browserName !== 'firefox') {
+    useOptions.isMobile = MOBILE_DEVICE_PROFILE.isMobile;
+  }
   useOptions.hasTouch = MOBILE_DEVICE_PROFILE.hasTouch;
   useOptions.userAgent = MOBILE_DEVICE_PROFILE.userAgent;
 }

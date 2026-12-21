@@ -133,7 +133,7 @@ program
   .option('--mobile', '以完整手機裝置模擬啟動（390x844、isMobile、hasTouch、直向）', false)
   .option('--locale <tag>', '指定瀏覽器語系（例如 zh-TW、en-US；未指定時讀取 PLAYPILOT_LOCALE）')
   .option('--no-cursor', 'headed 模式不顯示假游標與點擊波紋')
-  .option('--netlog', '啟用 Chromium NetLog（寫入 ~/.playpilot/netlog/），可觀測頁面卸載時送出的請求', false)
+  .option('--netlog', '啟用 Chromium NetLog（寫入 ~/.playpilot/netlog/），可觀測頁面卸載時送出的請求（僅 Chromium 系列）', false)
   .option('--json', '以 JSON 格式輸出', false)
   .action(
     async (opts: {
@@ -1116,7 +1116,7 @@ const testCmd = program
   .option('--grep <pattern>', '只執行標題符合 pattern 的測試')
   .option('--timeout <ms>', '單一測試逾時毫秒數')
   .option('--trace', '失敗時保留 Playwright trace', false)
-  .option('--netlog', '啟用 Chromium NetLog（每個 worker 一個檔案，寫入 ~/.playpilot/netlog/test-<時間>/）', false)
+  .option('--netlog', '啟用 Chromium NetLog（每個 worker 一個檔案，寫入 ~/.playpilot/netlog/test-<時間>/，僅 Chromium 系列）', false)
   .option('--json', '以精簡 JSON 格式輸出測試報告', false)
   .action(
     async (
@@ -1318,12 +1318,18 @@ program
 
 program
   .command('install-browser')
-  .description('下載 PlayPilot 使用的 Playwright Chromium（安裝至目前的瀏覽器目錄）')
+  .description('下載 PlayPilot 使用的 Playwright 瀏覽器（chromium｜firefox｜webkit｜all，預設 chromium）')
+  .argument('[engine]', '要安裝的引擎：chromium | firefox | webkit（Safari 引擎）| all', 'chromium')
   .option('--force', '即使已安裝也重新下載', false)
-  .action(async (opts: { force: boolean }) => {
+  .action(async (engine: string, opts: { force: boolean }) => {
     try {
+      const engines = engine === 'all' ? ['chromium', 'firefox', 'webkit'] : [engine];
+      const unsupported = engines.filter((name) => !['chromium', 'firefox', 'webkit'].includes(name));
+      if (unsupported.length > 0) {
+        throw new Error(`不支援的引擎 "${engine}"，可用值：chromium | firefox | webkit | all`);
+      }
       process.stdout.write(`安裝目錄: ${getBrowsersPath()}\n`);
-      const args = [getPlaywrightCliPath(), 'install', 'chromium'];
+      const args = [getPlaywrightCliPath(), 'install', ...engines];
       if (opts.force) args.push('--force');
       const code = await new Promise<number>((resolve, reject) => {
         const child = spawn(process.execPath, args, { stdio: 'inherit', env: process.env });
@@ -1331,9 +1337,9 @@ program
         child.once('exit', (exitCode) => resolve(exitCode ?? 1));
       });
       if (code !== 0) {
-        throw new Error(`Chromium 安裝失敗（exit code ${code}），請確認網路連線後重試`);
+        throw new Error(`${engines.join('、')} 安裝失敗（exit code ${code}），請確認網路連線後重試`);
       }
-      process.stdout.write('Chromium 安裝完成，可執行 playpilot doctor 確認\n');
+      process.stdout.write(`${engines.join('、')} 安裝完成，可執行 playpilot doctor 確認\n`);
     } catch (err) {
       handleError(err);
     }

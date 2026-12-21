@@ -81,7 +81,7 @@ pp test <targets...> \
   --viewport 390x844      # 指定裝置尺寸
   --mobile                # 完整手機裝置模擬（390x844、isMobile、hasTouch、直向）
   --locale zh-TW          # 指定瀏覽器語系（亦可由 PLAYPILOT_LOCALE 環境變數提供）
-  --browser auto|bundled|chrome|msedge
+  --browser auto|bundled|chrome|msedge|firefox|webkit   # firefox／webkit 需先 playpilot install-browser <引擎>；不支援 --netlog
   --grep <pattern>        # 篩選測試名稱
   --timeout <ms>          # 單一測試逾時毫秒
   --trace                 # 失敗時保留 Playwright trace

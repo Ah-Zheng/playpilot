@@ -68,7 +68,13 @@ playpilot uninstall               # 移除程式、連結與 PATH 設定（--yes
 
 ### 瀏覽器來源
 
-`playpilot start --browser <source>` 或環境變數 `PLAYPILOT_BROWSER` 可指定 `auto`（預設，依序嘗試 bundled → chrome → msedge）、`bundled`、`chrome`、`msedge`。`playpilot status` 會顯示實際使用的來源。
+`playpilot start --browser <source>` 或環境變數 `PLAYPILOT_BROWSER` 可指定 `auto`（預設，依序嘗試 bundled → chrome → msedge）、`bundled`、`chrome`、`msedge`、`firefox`、`webkit`。`playpilot status` 會顯示實際使用的來源。
+
+#### Firefox 與 Safari（WebKit）
+
+`firefox`、`webkit` 使用 Playwright 管理的引擎，需先下載：`playpilot install-browser firefox`、`playpilot install-browser webkit`（或 `all`）。`webkit` 是 Safari 使用的渲染引擎，**不是**系統的 Safari.app。`auto` 不會自動退回這兩個引擎，必須明確指定 `--browser`（`start`、`test`、`perf` 皆適用）。
+
+限制：`--netlog`、`perf`、`viewport --mobile／--desktop` 的裝置模擬切換依賴 Chromium 的 CDP／NetLog，在 Firefox／WebKit 上會以錯誤訊息拒絕；Firefox 不支援 `isMobile`，`--mobile` 時只套用 viewport、touch 與 User-Agent。
 
 ## 從原始碼安裝（開發者）
 
