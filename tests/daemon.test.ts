@@ -557,7 +557,11 @@ describe('PlayPilot daemon integration', () => {
     let hits: NetLogRequest[] = [];
     for (let i = 0; i < 30 && !hits.some((h) => h.status === 204); i += 1) {
       hits = filterNetLogRequests(await readNetLogFile(netlogPath), 'g/collect');
-      if (!hits.some((h) => h.status === 204)) await new Promise((r) => setTimeout(r, 100));
+      if (!hits.some((h) => h.status === 204)) {
+        // Chromium 會累積一批事件才寫檔，頁面閒置時尾端事件會留在記憶體；以額外請求推動寫出
+        await sendCommand({ action: 'eval', expression: "fetch('/landing').then((r) => r.status)" });
+        await new Promise((r) => setTimeout(r, 100));
+      }
     }
     expect(hits).toHaveLength(1);
     expect(hits[0]).toMatchObject({ method: 'POST', status: 204, uploadBytes: 'en=member_center'.length });

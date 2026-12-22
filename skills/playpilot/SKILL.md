@@ -66,7 +66,7 @@ description: 透過本機 playpilot CLI 操作常駐 Playwright 瀏覽器檢測�
      playpilot netlog --filter g/collect               # 列出時間、狀態碼、方法、上傳大小與 [GA4 tid en=…]
      playpilot netlog --filter g/collect --full --json # 完整 URL；net_error 欄位代表送出失敗
      ```
-     NetLog 只記錄 URL、狀態碼與上傳大小，不含 request body：批次送出時只在 body 的事件名稱看不到，只能確認「該筆請求已送出並回 204」。NetLog 不含 Cookie 與憑證標頭，但 URL 可能帶敏感參數，不要貼到外部。
+     NetLog 只記錄 URL、狀態碼與上傳大小，不含 request body：批次送出時只在 body 的事件名稱看不到，只能確認「該筆請求已送出並回 204」。顯示 `pending` 不代表請求沒完成：Chromium 會累積一批事件才寫檔，頁面閒置時最後幾筆可能還沒寫出，在頁面上再操作幾下（產生新的網路請求）後重查即可。NetLog 不含 Cookie 與憑證標頭，但 URL 可能帶敏感參數，不要貼到外部。
    - 只清空已收集紀錄不輸出（對應 `pilot.clear()`，可指定 `events`、`ga4`、`console`、`network`、`intercepted` 或省略清空全部）：
      ```bash
      playpilot clear events ga4
