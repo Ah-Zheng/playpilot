@@ -93,7 +93,7 @@ playpilot uninstall               # 移除程式、連結與 PATH 設定（--yes
 ```bash
 nvm use
 pnpm install
-pnpm exec playwright install chromium
+pnpm --filter playpilot exec playwright install chromium
 pnpm build
 npm link   # 只在目前的 Node 版本下可用；要跨版本使用請改跑 setup.sh
 ```

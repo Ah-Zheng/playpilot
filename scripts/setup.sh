@@ -31,7 +31,7 @@ echo "==> [3/6] 安裝專案相依套件"
 pnpm install --frozen-lockfile
 
 echo "==> [4/6] 安裝 Playwright Chromium"
-pnpm exec playwright install chromium
+pnpm --filter playpilot exec playwright install chromium
 
 echo "==> [5/6] 編譯並安裝 playpilot / pp 啟動腳本"
 pnpm build
