@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium, firefox, webkit } from 'playwright';
 import { isDaemonRunning } from './client.js';
-import { inspectClaudeConfig } from './claudeConfig.js';
+import { inspectClaudeConfig, summarizeRules } from './claudeConfig.js';
 import {
   BROWSER_ENV_VAR,
   formatPolicyLayers,
@@ -256,7 +256,7 @@ export async function runDoctor(options: RunDoctorOptions = {}): Promise<DoctorR
   } else {
     const missingGroups: string[] = [];
     if (claude.legacyWildcardsPresent.length > 0) {
-      missingGroups.push(`含有過寬或過時的舊版規則 ${claude.legacyWildcardsPresent.join(', ')}`);
+      missingGroups.push(`含有過時或重複的舊版規則 ${summarizeRules(claude.legacyWildcardsPresent)}`);
     }
     if (claude.missingExcludedCommands.length > 0) {
       missingGroups.push(`sandbox.excludedCommands 缺少 ${claude.missingExcludedCommands.length} 項規則`);

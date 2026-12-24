@@ -149,16 +149,15 @@ macOS 上 Claude Code 的 Bash 沙箱（Seatbelt）會讓 Chromium 直接崩潰�
    ```json
    {
      "sandbox": {
-       "excludedCommands": ["playpilot open *", "pp open *", "...（各安全子指令）"],
+       "excludedCommands": ["playpilot *", "pp *"],
        "network": {
          "allowUnixSockets": ["~/.playpilot/daemon.sock"]
        }
      },
      "permissions": {
        "allow": [
-         "Bash(playpilot open *)",
-         "Bash(pp open *)",
-         "...（顯式列出觀測與基本互動子指令，不使用萬用 playpilot *）",
+         "Bash(playpilot *)",
+         "Bash(pp *)",
          "Read(~/.playpilot/screenshots/**)",
          "Read(~/.playpilot/test-results/**)",
          "Read(~/.playpilot/perf/**)"
@@ -172,6 +171,10 @@ macOS 上 Claude Code 的 Bash 沙箱（Seatbelt）會讓 Chromium 直接崩潰�
          "Bash(pp setup-claude*)",
          "Bash(playpilot install-browser*)",
          "Bash(pp install-browser*)",
+         "Bash(playpilot update*)",
+         "Bash(pp update*)",
+         "Bash(playpilot uninstall*)",
+         "Bash(pp uninstall*)",
          "Bash(playpilot auth save *)",
          "Bash(pp auth save *)",
          "Bash(playpilot auth delete *)",
@@ -187,7 +190,7 @@ macOS 上 Claude Code 的 Bash 沙箱（Seatbelt）會讓 Chromium 直接崩潰�
      }
    }
    ```
-   依 Claude Code `deny -> ask -> allow` 評估順序，日常網頁互動與觀測免確認自動執行，涉及任意腳本執行（`test` / `eval`）或設定異動則由使用者確認把關，並阻擋讀取登入態、`policy.json` 與含網路標頭的 Trace 檔。設定完成後需重開 Claude Code，可用 `playpilot doctor` 確認設定狀態與組織 `managed-settings.json` 是否衝突。
+   依 Claude Code `deny -> ask -> allow` 評估順序，預設放行所有子指令，只有 `ask` 列出的任意腳本執行（`test` / `eval`）、登入態寫入／刪除、設定與安裝異動由使用者確認把關，並阻擋讀取登入態、`policy.json` 與含網路標頭的 Trace 檔。舊版逐條寫入的子指令規則會在執行 `setup-claude` 時自動清除。規則只比對指令文字，請一律以 `playpilot <子指令>` 的標準寫法呼叫，不要用引號包住子指令；若要完全禁用 `eval`，請在 `policy.json` 設定 `disableEval: true`。設定完成後需重開 Claude Code，可用 `playpilot doctor` 確認設定狀態與組織 `managed-settings.json` 是否衝突。
 2. **串接時每一段都必須符合 `excludedCommands`**：沙箱套用在整個 Bash 呼叫上，用 `&&`、`;`、`|` 串接時，只要有任何一段不在清單內，整串都會留在沙箱內執行而失敗。常見的例子有 `head`、`tail`、`cd`、`> file`、`$(...)`。playpilot 本身的輸出已經很精簡，不需要再接 pipe 截斷：
    ```bash
    # ✅ 每一段都是 playpilot

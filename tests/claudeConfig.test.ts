@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   applyClaudeSettings,
   formatApplyClaudeSettingsText,
+  getRequiredClaudeEntries,
   inspectClaudeConfig,
   inspectManagedSettings,
   mergeClaudeSettings,
@@ -35,31 +36,40 @@ describe('claudeConfig 與沙箱偵測', () => {
       theme: 'dark',
       sandbox: {
         enabled: true,
-        excludedCommands: ['docker *', 'playpilot *'],
+        excludedCommands: ['docker *', 'playpilot open *', 'pp test *', 'pp:*'],
         network: {
           allowUnixSockets: ['~/.ssh/agent.sock'],
         },
       },
       permissions: {
-        allow: ['Bash(git *)'],
+        allow: ['Bash(git *)', 'Bash(pp:*)', 'Bash(playpilot open *)', 'Bash(pp custom *)'],
       },
     };
 
     const first = mergeClaudeSettings(existing, { stateDir: fakeStateDir, homeDir: fakeHome });
     expect(first.changed).toBe(true);
-    expect(first.removedLegacyWildcards).toEqual(['playpilot *']);
-    expect(first.added.excludedCommands).toContain('playpilot open *');
-    expect(first.added.excludedCommands).toContain('pp open *');
-    expect(first.added.excludedCommands).not.toContain('playpilot *');
-    expect(first.added.excludedCommands).not.toContain('pp *');
+    expect(first.removedLegacyWildcards).toEqual([
+      'playpilot open *',
+      'pp test *',
+      'pp:*',
+      'Bash(pp:*)',
+      'Bash(playpilot open *)',
+    ]);
+    expect((first.merged['sandbox'] as Record<string, unknown>)['excludedCommands']).toEqual([
+      'docker *',
+      'playpilot *',
+      'pp *',
+    ]);
+    expect((first.merged['permissions'] as Record<string, unknown>)['allow']).toEqual([
+      'Bash(git *)',
+      'Bash(pp custom *)',
+      'Bash(playpilot *)',
+      'Bash(pp *)',
+      'Read(~/.playpilot/screenshots/**)',
+      'Read(~/.playpilot/test-results/**)',
+      'Read(~/.playpilot/perf/**)',
+    ]);
     expect(first.added.allowUnixSockets).toEqual(['~/.playpilot/daemon.sock']);
-    expect(first.added.permissionsAllow).toContain('Bash(playpilot open *)');
-    expect(first.added.permissionsAllow).toContain('Bash(pp snapshot)');
-    expect(first.added.permissionsAllow).not.toContain('Bash(playpilot *)');
-    expect(first.added.permissionsAllow).not.toContain('Bash(pp *)');
-    expect(first.added.permissionsAllow).not.toContain('Bash(pp test *)');
-    expect(first.added.permissionsAllow).not.toContain('Bash(pp eval *)');
-    expect(first.added.permissionsAllow).toContain('Read(~/.playpilot/screenshots/**)');
     expect(first.added.permissionsAsk).toEqual([
       'Bash(playpilot test *)',
       'Bash(pp test *)',
@@ -69,6 +79,10 @@ describe('claudeConfig 與沙箱偵測', () => {
       'Bash(pp setup-claude*)',
       'Bash(playpilot install-browser*)',
       'Bash(pp install-browser*)',
+      'Bash(playpilot update*)',
+      'Bash(pp update*)',
+      'Bash(playpilot uninstall*)',
+      'Bash(pp uninstall*)',
       'Bash(playpilot auth save *)',
       'Bash(pp auth save *)',
       'Bash(playpilot auth delete *)',
@@ -94,10 +108,10 @@ describe('claudeConfig 與沙箱偵測', () => {
     expect(second.added.allowUnixSockets).toEqual([]);
   });
 
-  it('mergeClaudeSettings 移除舊版 Write(policy.json) 規則並保留其他 deny 規則', () => {
+  it('mergeClaudeSettings 移除舊版 Write(policy.json) 規則與重複項並保留其他 deny 規則', () => {
     const existing = {
       permissions: {
-        deny: ['Bash(rm *)', 'Write(~/.playpilot/policy.json)', 'Edit(~/.playpilot/policy.json)'],
+        deny: ['Bash(rm *)', 'Write(~/.playpilot/policy.json)', 'Edit(~/.playpilot/policy.json)', 'Edit(~/.playpilot/policy.json)'],
       },
     };
 
@@ -108,6 +122,37 @@ describe('claudeConfig 與沙箱偵測', () => {
     expect(deny).not.toContain('Write(~/.playpilot/policy.json)');
     expect(deny).toContain('Bash(rm *)');
     expect(deny.filter((rule) => rule === 'Edit(~/.playpilot/policy.json)')).toHaveLength(1);
+  });
+
+  it('cli.ts 的每個子指令都已歸類為放行或需確認（預設放行，漏列敏感子指令會直接執行）', async () => {
+    const AUTO = [
+      'start', 'stop', 'status', 'open', 'snapshot', 'click', 'fill', 'select', 'checkbox', 'hover',
+      'upload', 'viewport', 'press', 'wait', 'screenshot', 'console', 'network', 'netlog', 'mark',
+      'check', 'events', 'events watch', 'ga4', 'clear', 'intercept', 'intercept set',
+      'intercept status', 'intercept list', 'intercept off', 'perf', 'doctor', 'auth',
+      'auth load', 'auth list',
+    ];
+    // test init 由 test * 涵蓋
+    const ASK = [
+      'test', 'test init', 'eval', 'setup-claude', 'install-browser', 'update', 'uninstall',
+      'auth save', 'auth delete',
+    ];
+    const source = await fs.readFile(new URL('../packages/cli/src/cli.ts', import.meta.url), 'utf8');
+    const commands = [...source.matchAll(/(\w+)\s*\.command\('([\w-]+)/g)].map(([, parent, name]) =>
+      parent === 'program' ? name! : `${parent!.replace(/(Cmd|Command)$/, '')} ${name}`,
+    );
+    expect(commands.sort()).toEqual([...AUTO, ...ASK].sort());
+
+    const { permissionsAsk } = getRequiredClaudeEntries(fakeStateDir, fakeHome);
+    const isAsked = (command: string): boolean =>
+      permissionsAsk.some((rule) => {
+        const prefix = rule.slice('Bash('.length, -1).replace(/\*$/, '');
+        return `${command} `.startsWith(prefix);
+      });
+    for (const bin of ['playpilot', 'pp']) {
+      expect(ASK.filter((cmd) => !isAsked(`${bin} ${cmd}`))).toEqual([]);
+      expect(AUTO.filter((cmd) => isAsked(`${bin} ${cmd}`))).toEqual([]);
+    }
   });
 
   it('applyClaudeSettings 支援 --dry-run 不寫入檔案', async () => {
@@ -148,8 +193,7 @@ describe('claudeConfig 與沙箱偵測', () => {
     const written = JSON.parse(await fs.readFile(settingsPath, 'utf8')) as Record<string, unknown>;
     expect(written['model']).toBe('sonnet');
     const excluded = (written['sandbox'] as Record<string, unknown>)['excludedCommands'] as string[];
-    expect(excluded).toContain('playpilot open *');
-    expect(excluded).not.toContain('playpilot *');
+    expect(excluded).toEqual(['playpilot *', 'pp *']);
   });
 
   it('applyClaudeSettings 支援 project scope 寫入 .claude/settings.local.json', async () => {

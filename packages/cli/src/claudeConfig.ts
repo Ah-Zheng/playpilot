@@ -64,8 +64,26 @@ export interface ClaudeConfigInspection {
 
 const CLI_BIN_ALIASES = ['playpilot', 'pp'] as const;
 
-/** 日常觀測與互動子指令（顯式白名單，不使用萬用 playpilot * 以防引號或旗標變形繞過 ask） */
-const SAFE_AUTO_PATTERNS = [
+/** 預設整個 CLI 放行（結尾的「 *」也會匹配不帶參數的呼叫），只有 ASK_GATED_PATTERNS 需要確認 */
+const BROAD_PATTERNS = ['*'] as const;
+
+/**
+ * 涉及執行任意程式碼、寫入／刪除憑證與設定，或變更安裝的敏感子指令（須經使用者確認）。
+ * Claude Code 依 deny -> ask -> allow 評估，ask 優先於萬用 allow；新增敏感子指令時務必加入此清單。
+ */
+const ASK_GATED_PATTERNS = [
+  'test *',
+  'eval *',
+  'setup-claude*',
+  'install-browser*',
+  'update*',
+  'uninstall*',
+  'auth save *',
+  'auth delete *',
+] as const;
+
+/** 0.12.0（含）以前逐條寫入的子指令規則，已由萬用規則涵蓋；僅用於合併時清除，不需再新增項目 */
+const LEGACY_ITEMIZED_PATTERNS = [
   'start *',
   'stop',
   'stop *',
@@ -106,18 +124,8 @@ const SAFE_AUTO_PATTERNS = [
   'auth load *',
 ] as const;
 
-/** 涉及執行任意程式碼或寫入／刪除憑證與設定的敏感子指令（須經使用者確認） */
-const ASK_GATED_PATTERNS = [
-  'test *',
-  'eval *',
-  'setup-claude*',
-  'install-browser*',
-  'auth save *',
-  'auth delete *',
-] as const;
-
-/** 需在核准後於沙箱外連接瀏覽器／Daemon 的額外子指令 */
-const EXTRA_UNSANDBOXED_PATTERNS = [
+/** 0.12.0（含）以前額外逐條寫入 excludedCommands 的敏感子指令 */
+const LEGACY_ITEMIZED_EXCLUDED_PATTERNS = [
   'test *',
   'eval *',
   'install-browser*',
@@ -125,8 +133,15 @@ const EXTRA_UNSANDBOXED_PATTERNS = [
   'auth delete *',
 ] as const;
 
-const LEGACY_BROAD_EXCLUDED = new Set(['playpilot *', 'pp *']);
-const LEGACY_BROAD_ALLOW = new Set(['Bash(playpilot *)', 'Bash(pp *)']);
+const LEGACY_EXCLUDED: ReadonlySet<string> = new Set([
+  ...expandCliPatterns([...LEGACY_ITEMIZED_PATTERNS, ...LEGACY_ITEMIZED_EXCLUDED_PATTERNS], false),
+  ...CLI_BIN_ALIASES.map((bin) => `${bin}:*`),
+]);
+
+const LEGACY_ALLOW: ReadonlySet<string> = new Set([
+  ...expandCliPatterns(LEGACY_ITEMIZED_PATTERNS, true),
+  ...CLI_BIN_ALIASES.map((bin) => `Bash(${bin}:*)`),
+]);
 
 /** 舊版寫入的 Write(...) 路徑規則；Claude Code 以 Edit(...) 涵蓋所有寫檔工具，改由 Edit 規則取代 */
 function getLegacyDenyRules(stateDir: string = getStateDir(), homeDir: string = os.homedir()): Set<string> {
@@ -185,13 +200,10 @@ export function getRequiredClaudeEntries(
 ): ClaudeRequiredEntries {
   const base = toTildePath(stateDir, homeDir);
   return {
-    excludedCommands: expandCliPatterns(
-      [...SAFE_AUTO_PATTERNS, ...EXTRA_UNSANDBOXED_PATTERNS],
-      false,
-    ),
+    excludedCommands: expandCliPatterns(BROAD_PATTERNS, false),
     allowUnixSockets: [`${base}/daemon.sock`],
     permissionsAllow: [
-      ...expandCliPatterns(SAFE_AUTO_PATTERNS, true),
+      ...expandCliPatterns(BROAD_PATTERNS, true),
       `Read(${base}/screenshots/**)`,
       `Read(${base}/test-results/**)`,
       `Read(${base}/perf/**)`,
@@ -224,11 +236,15 @@ function mergeListWithUpgrade(
 ): { next: string[]; added: string[]; removed: string[] } {
   const rawCurrent = getStringArray(existing);
   const removed: string[] = [];
+  const requiredSet = new Set(required);
+  const seenRequired = new Set<string>();
   const current = rawCurrent.filter((item) => {
-    if (legacyToRetire?.has(item)) {
+    // 只整併 PlayPilot 自己的規則：過時的舊規則與重複項；使用者的其他規則原樣保留
+    if (legacyToRetire?.has(item) || seenRequired.has(item)) {
       removed.push(item);
       return false;
     }
+    if (requiredSet.has(item)) seenRequired.add(item);
     return true;
   });
   const currentSet = new Set(current);
@@ -258,13 +274,13 @@ export function mergeClaudeSettings(
   const excluded = mergeListWithUpgrade(
     sandbox['excludedCommands'],
     required.excludedCommands,
-    LEGACY_BROAD_EXCLUDED,
+    LEGACY_EXCLUDED,
   );
   const sockets = mergeListWithUpgrade(network['allowUnixSockets'], required.allowUnixSockets);
   const allow = mergeListWithUpgrade(
     permissions['allow'],
     required.permissionsAllow,
-    LEGACY_BROAD_ALLOW,
+    LEGACY_ALLOW,
   );
   const ask = mergeListWithUpgrade(permissions['ask'], required.permissionsAsk);
   const deny = mergeListWithUpgrade(
@@ -523,6 +539,12 @@ export async function applyClaudeSettings(
   };
 }
 
+/** 規則過多時只列前幾項，避免輸出洗版 */
+export function summarizeRules(rules: readonly string[], limit = 4): string {
+  if (rules.length <= limit) return rules.join(', ');
+  return `${rules.slice(0, limit).join(', ')} 等 ${rules.length} 項`;
+}
+
 export function formatApplyClaudeSettingsText(result: ApplyClaudeSettingsResult): string {
   const lines: string[] = [];
   if (!result.changed) {
@@ -534,16 +556,16 @@ export function formatApplyClaudeSettingsText(result: ApplyClaudeSettingsResult)
       lines.push(`原檔備份：${result.backupPath}`);
     }
     if (result.removedLegacyWildcards.length > 0) {
-      lines.push(`  - 移除過寬或過時的舊規則: ${result.removedLegacyWildcards.join(', ')}`);
+      lines.push(`  - 移除過時或重複的舊規則: ${summarizeRules(result.removedLegacyWildcards)}`);
     }
     if (result.added.excludedCommands.length > 0) {
-      lines.push(`  + sandbox.excludedCommands: 新增 ${result.added.excludedCommands.length} 項子指令規則`);
+      lines.push(`  + sandbox.excludedCommands: ${result.added.excludedCommands.join(', ')}`);
     }
     if (result.added.allowUnixSockets.length > 0) {
       lines.push(`  + sandbox.network.allowUnixSockets: ${result.added.allowUnixSockets.join(', ')}`);
     }
     if (result.added.permissionsAllow.length > 0) {
-      lines.push(`  + permissions.allow: 新增 ${result.added.permissionsAllow.length} 項白名單規則`);
+      lines.push(`  + permissions.allow: ${result.added.permissionsAllow.join(', ')}`);
     }
     if (result.added.permissionsAsk.length > 0) {
       lines.push(`  + permissions.ask: ${result.added.permissionsAsk.join(', ')}`);
