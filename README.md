@@ -7,7 +7,7 @@
 目前只支援 macOS，不需要自己裝 Node。在終端機貼上這一行：
 
 ```bash
-curl -fsSL https://github.com/Ah-Zheng/playpilot/releases/latest/download/get-playpilot.sh | bash
+curl -fsSL https://ah-zheng.github.io/playpilot/install | bash
 ```
 
 過程中遇到詢問直接按 Enter 就好。裝完後**開新的終端機視窗**，如果有用 Claude Code 就**重開 Claude Code**。

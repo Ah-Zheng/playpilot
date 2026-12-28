@@ -16,10 +16,10 @@
 `get-playpilot.sh` 會自動判斷 CPU 架構、下載對應的包、驗證 SHA256 後執行 `install.sh`。預設來源是本專案的 [GitHub Releases](https://github.com/Ah-Zheng/playpilot/releases)，不需要 clone 專案。也可以改用任何 HTTPS 靜態檔案伺服器或共用資料夾，把 `release/` 內的檔案整包放上去即可。
 
 ```bash
-# 從 GitHub Releases 安裝
-curl -fsSL https://github.com/Ah-Zheng/playpilot/releases/latest/download/get-playpilot.sh | bash
-curl -fsSL https://github.com/Ah-Zheng/playpilot/releases/latest/download/get-playpilot.sh | bash -s -- --full
-curl -fsSL https://github.com/Ah-Zheng/playpilot/releases/latest/download/get-playpilot.sh | bash -s -- --version <x.y.z>   # 指定版本
+# 從 GitHub Releases 安裝（短網址會轉接到最新版 Release 的 get-playpilot.sh）
+curl -fsSL https://ah-zheng.github.io/playpilot/install | bash
+curl -fsSL https://ah-zheng.github.io/playpilot/install | bash -s -- --full
+curl -fsSL https://ah-zheng.github.io/playpilot/install | bash -s -- --version <x.y.z>   # 指定版本
 
 # 從其他 HTTPS 伺服器安裝
 curl -fsSL <發佈網址>/get-playpilot.sh | bash -s -- --from <發佈網址>

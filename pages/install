@@ -1,0 +1,34 @@
+{
+# PlayPilot 短網址安裝轉接腳本（GitHub Pages）：下載最新版 Release 的 get-playpilot.sh 後執行，參數原樣傳遞。
+#
+#   curl -fsSL https://ah-zheng.github.io/playpilot/install | bash
+#   curl -fsSL https://ah-zheng.github.io/playpilot/install | bash -s -- --full
+#
+# 整份腳本包在大括號內：curl | bash 傳輸中斷時 bash 會回報語法錯誤，不會執行半截內容。
+set -euo pipefail
+
+INSTALLER_URL="https://github.com/Ah-Zheng/playpilot/releases/latest/download/get-playpilot.sh"
+
+fail() {
+  echo "錯誤: $*" >&2
+  exit 1
+}
+
+main() {
+  # 須為全域變數：EXIT trap 在 main 返回後仍要清理
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/playpilot-install.XXXXXX")"
+  trap 'rm -rf "$tmp"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  local script="$tmp/get-playpilot.sh"
+  curl -fsSL --proto '=https' --proto-redir '=https' "$INSTALLER_URL" -o "$script" ||
+    fail "下載安裝腳本失敗: $INSTALLER_URL"
+  # get-playpilot.sh 以呼叫 main 結尾；缺少代表內容不完整或拿到的不是安裝腳本
+  [ "$(tail -n 1 "$script")" = 'main "$@"' ] || fail "安裝腳本內容不完整，請重新執行安裝指令"
+
+  bash "$script" "$@"
+}
+
+main "$@"
+}

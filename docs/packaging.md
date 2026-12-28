@@ -26,6 +26,12 @@ tag 帶 `-`（例如 `v1.0.0-beta.1`）會標記為 pre-release，不會成為 `
 
 workflow 沒有 Apple 憑證，產出的是**未簽章、未公證**的包。以 `curl` 下載不會帶 `com.apple.quarantine`，可直接執行；用瀏覽器手動下載的包則需要 `--allow-unnotarized`。
 
+## 短安裝網址（GitHub Pages）
+
+`curl -fsSL https://ah-zheng.github.io/playpilot/install | bash` 由 [`pages/install`](../pages/install) 提供：它只下載最新版 Release 的 `get-playpilot.sh` 並原樣傳遞參數，因此發版不需要重新部署。`playpilot update` 的來源仍是 Releases 網址。
+
+[`.github/workflows/pages.yml`](../.github/workflows/pages.yml) 只部署 `pages/` 目錄，在 `main` 上該目錄或 workflow 有變更時執行，也可手動觸發。首次啟用：repo 的 **Settings → Pages → Build and deployment → Source** 選 **GitHub Actions**。
+
 ## 簽章與公證
 
 以下在本機執行；簽章與公證需加入 Apple Developer Program，並在鑰匙圈安裝 **Developer ID Application** 憑證：
