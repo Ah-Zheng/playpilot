@@ -13,12 +13,16 @@
 
 ### 一鍵安裝
 
-`get-playpilot.sh` 會自動判斷 CPU 架構、下載對應的包、驗證 SHA256 後執行 `install.sh`。來源可以是任何 HTTP(S) 靜態檔案伺服器，也可以是共用資料夾，只要把 `release/` 內的檔案整包放上去即可。
+`get-playpilot.sh` 會自動判斷 CPU 架構、下載對應的包、驗證 SHA256 後執行 `install.sh`。預設來源是本專案的 [GitHub Releases](https://github.com/Ah-Zheng/playpilot/releases)，不需要 clone 專案。也可以改用任何 HTTPS 靜態檔案伺服器或共用資料夾，把 `release/` 內的檔案整包放上去即可。
 
 ```bash
-# 從 HTTP(S) 安裝（打包時有設定 PLAYPILOT_DIST_URL 就不用帶 --from）
-curl -fsSL <發佈網址>/get-playpilot.sh | bash
-curl -fsSL <發佈網址>/get-playpilot.sh | bash -s -- --from <發佈網址> --full
+# 從 GitHub Releases 安裝
+curl -fsSL https://github.com/Ah-Zheng/playpilot/releases/latest/download/get-playpilot.sh | bash
+curl -fsSL https://github.com/Ah-Zheng/playpilot/releases/latest/download/get-playpilot.sh | bash -s -- --full
+curl -fsSL https://github.com/Ah-Zheng/playpilot/releases/latest/download/get-playpilot.sh | bash -s -- --version <x.y.z>   # 指定版本
+
+# 從其他 HTTPS 伺服器安裝
+curl -fsSL <發佈網址>/get-playpilot.sh | bash -s -- --from <發佈網址>
 
 # 從共用資料夾安裝（自動以腳本所在目錄為來源）
 bash /Volumes/<共用資料夾>/playpilot/get-playpilot.sh
@@ -31,9 +35,9 @@ bash get-playpilot.sh --uninstall
 
 | 參數 | 說明 |
 |---|---|
-| `--from <網址\|目錄>` | 發佈來源（打包時有寫入預設來源就不用帶） |
+| `--from <網址\|目錄>` | 發佈來源，預設為 GitHub Releases |
 | `--full` / `--lite` | 版本，預設 lite（使用系統 Chrome / Edge，沒有時詢問是否下載 Chromium） |
-| `--version <x.y.z>` | 指定版本，預設讀取來源的 `LATEST` |
+| `--version <x.y.z>` | 指定版本，預設讀取來源的 `LATEST`。GitHub 來源會改抓 `releases/download/v<x.y.z>/`，之後 `playpilot update` 仍會升到最新版 |
 | `-y`, `--yes` | 不詢問，全部採用建議值 |
 | `--no-modify-path` | 不修改 `~/.zshrc` 等 shell 設定檔 |
 | `--no-browser` | 找不到 Chrome / Edge 時也不下載 Chromium |

@@ -1,0 +1,52 @@
+# 推送版本 tag 時：驗證、打包 macOS 可攜包（未簽章／未公證），並發佈到該版 GitHub Release。
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: 確認 tag 與版本一致
+        run: |
+          for file in package.json packages/*/package.json; do
+            version="$(node -p "require('./$file').version")"
+            if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+              echo "::error file=$file::版本 $version 與 tag $GITHUB_REF_NAME 不一致"
+              exit 1
+            fi
+          done
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter playpilot exec playwright install chromium
+      # 乾淨的 checkout 須先 build，test-runner 的 typecheck 才找得到 @playpilot/shared 的型別
+      - run: pnpm build
+      - run: pnpm typecheck && pnpm build && pnpm test
+      - run: bash scripts/package-macos.sh --all --skip-build
+
+      - name: 建立 Release 並上傳檔案
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          [[ "$GITHUB_REF_NAME" == *-* ]] && flags+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" \
+            release/get-playpilot.sh release/LATEST release/*.tar.gz release/*.sha256 \
+            --verify-tag --title "$GITHUB_REF_NAME" --generate-notes ${flags[@]+"${flags[@]}"}

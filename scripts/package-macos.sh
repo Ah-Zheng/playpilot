@@ -11,7 +11,8 @@
 #   PLAYPILOT_SIGN_IDENTITY    codesign 身分，例如 "Developer ID Application: Name (TEAMID)"；未設定則不簽章
 #   PLAYPILOT_NOTARY_PROFILE   notarytool keychain profile 名稱（xcrun notarytool store-credentials 建立）；
 #                              未設定則不送公證，須搭配 PLAYPILOT_SIGN_IDENTITY
-#   PLAYPILOT_DIST_URL         發佈網址，寫入 get-playpilot.sh 作為預設下載來源（勿提交至版控）
+#   PLAYPILOT_DIST_URL         寫入 get-playpilot.sh 的預設下載來源，預設為本專案的 GitHub Releases
+#                              （改用內部網址時勿提交至版控）
 #
 # 產出：release/playpilot-<version>-darwin-<arch>[-lite].tar.gz 與對應 .sha256，
 #       以及一鍵安裝用的 release/get-playpilot.sh、release/LATEST
@@ -23,6 +24,7 @@ BUILD_DIR="$ROOT_DIR/build"
 CACHE_DIR="$BUILD_DIR/cache"
 OUT_DIR="$ROOT_DIR/release"
 APP_STAGE="$BUILD_DIR/app"
+DIST_URL="${PLAYPILOT_DIST_URL:-https://github.com/Ah-Zheng/playpilot/releases/latest/download}"
 
 ARCHES=()
 VARIANTS=()
@@ -41,7 +43,7 @@ while [ $# -gt 0 ]; do
     -i|--interactive) FORCE_INTERACTIVE=1; shift ;;
     --all) FORCE_ALL=1; shift ;;
     --) shift ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "錯誤: 未知參數 $1" >&2; exit 1 ;;
   esac
 done
@@ -282,7 +284,7 @@ echo "==> [3] 組裝可攜包"
 # 一鍵安裝腳本須先產生：除了放在 release/，也會放進每個包供 playpilot update 使用
 mkdir -p "$OUT_DIR"
 # 以 ENVIRON 傳值避免 awk -v 解讀跳脫字元；%q 確保網址寫入後仍是合法的 shell 字串
-DIST_URL_LINE="DEFAULT_DIST_URL=$(printf '%q' "${PLAYPILOT_DIST_URL:-}")" \
+DIST_URL_LINE="DEFAULT_DIST_URL=$(printf '%q' "$DIST_URL")" \
   awk '/# @@DIST_URL@@$/ { print ENVIRON["DIST_URL_LINE"]; next } { print }' \
   "$ROOT_DIR/packaging/macos/get-playpilot.sh" > "$OUT_DIR/get-playpilot.sh"
 chmod +x "$OUT_DIR/get-playpilot.sh"
@@ -294,7 +296,7 @@ done
 
 echo "==> [4] 產生 LATEST"
 printf '%s\n' "$VERSION" > "$OUT_DIR/LATEST"
-echo "    產出: $OUT_DIR/get-playpilot.sh、$OUT_DIR/LATEST（預設來源: ${PLAYPILOT_DIST_URL:-未設定}）"
+echo "    產出: $OUT_DIR/get-playpilot.sh、$OUT_DIR/LATEST（預設來源: ${DIST_URL}）"
 
 echo ""
 echo "完成，產出位於 $OUT_DIR"
