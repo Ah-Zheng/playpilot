@@ -117,17 +117,17 @@ ensure_path() {
   rc="$(shell_rc_file)"
   line="$(path_export_line)"
   if [ -z "$rc" ]; then
-    summary warn "$BIN_DIR 不在 PATH 中，請自行加入 shell 設定（fish: fish_add_path $BIN_DIR）"
+    summary warn "$BIN_DIR 不在 PATH 中，請自行加入 shell 設定（fish: fish_add_path ${BIN_DIR}）"
     return
   fi
   if [ -f "$rc" ] && grep -qF "$line" "$rc"; then
-    summary todo "$rc 已設定 PATH，開新終端機視窗後生效（或執行 source $rc）"
+    summary todo "$rc 已設定 PATH，開新終端機視窗後生效（或執行 source ${rc}）"
     return
   fi
   local mode="${PLAYPILOT_MODIFY_PATH:-ask}"
-  if [ "$mode" = "1" ] || { [ "$mode" != "0" ] && ask "$BIN_DIR 不在 PATH 中，是否自動加入 $rc？" y; }; then
+  if [ "$mode" = "1" ] || { [ "$mode" != "0" ] && ask "$BIN_DIR 不在 PATH 中，是否自動加入 ${rc}？" y; }; then
     printf '\n%s\n%s\n' "$marker" "$line" >> "$rc"
-    summary todo "已將 $BIN_DIR 加入 $rc，開新終端機視窗後生效（或執行 source $rc）"
+    summary todo "已將 $BIN_DIR 加入 ${rc}，開新終端機視窗後生效（或執行 source ${rc}）"
   else
     summary warn "$BIN_DIR 不在 PATH 中，請在 $rc 加入：$line"
   fi
@@ -245,7 +245,7 @@ uninstall() {
   remove_path_line
   rm -rf "$INSTALL_ROOT/versions" "$INSTALL_ROOT/current" "$INSTALL_ROOT/$INSTALL_INFO_FILE"
   rmdir "$INSTALL_ROOT" 2>/dev/null || true
-  echo "    已刪除: $INSTALL_ROOT（versions / current）"
+  echo "    已刪除: ${INSTALL_ROOT}（versions / current）"
   echo "    狀態與登入態保留於 ${PLAYPILOT_HOME:-$HOME/.playpilot}，不需要可自行刪除"
 }
 

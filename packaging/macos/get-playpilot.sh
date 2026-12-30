@@ -60,7 +60,7 @@ fetch() {
       ;;
     http://*)
       if [ "$allow_http" != "1" ]; then
-        fail "基於安全考量預設拒絕明文 HTTP 來源（$src）；請改用 https://，或加上 --allow-insecure-http 明確承擔風險"
+        fail "基於安全考量預設拒絕明文 HTTP 來源（${src}）；請改用 https://，或加上 --allow-insecure-http 明確承擔風險"
       fi
       curl -fSL --proto '=http,https' --proto-redir '=http,https' --progress-bar "${src%/}/$name" -o "$dest"
       ;;
